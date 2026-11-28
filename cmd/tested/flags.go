@@ -1,0 +1,211 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type options struct {
+	profile  string // quick, full, long
+	duration time.Duration
+	only     map[string]bool
+	jsonOut  string // "" = off, "-" = stdout
+	mdOut    string
+	plain    bool
+	noColor  bool
+	version  bool
+	help     bool
+	dir      string
+	dpi      string // auto, on, off
+	hideIP   bool
+}
+
+var sections = []string{"cpu", "disk", "net", "ip"}
+
+func parseArgs(args []string) (*options, error) {
+	o := &options{profile: "quick", dpi: "auto", only: map[string]bool{}}
+	profileSet := ""
+	setProfile := func(p string) error {
+		if profileSet != "" && profileSet != p {
+			return fmt.Errorf("--%s and --%s are mutually exclusive", profileSet, p)
+		}
+		profileSet, o.profile = p, p
+		return nil
+	}
+	durSet := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
+		if !strings.HasPrefix(name, "-") {
+			return nil, fmt.Errorf("unexpected argument %q (see --help)", a)
+		}
+		name = strings.TrimLeft(name, "-")
+		// value for flags that require one
+		need := func() (string, error) {
+			if hasVal {
+				return val, nil
+			}
+			if i+1 < len(args) {
+				i++
+				return args[i], nil
+			}
+			return "", fmt.Errorf("--%s needs a value", name)
+		}
+		// optional value: next arg if it is "-" or does not look like a flag
+		opt := func() string {
+			if hasVal {
+				return val
+			}
+			if i+1 < len(args) && (args[i+1] == "-" || !strings.HasPrefix(args[i+1], "-")) {
+				i++
+				return args[i]
+			}
+			return "-"
+		}
+		switch name {
+		case "quick", "q":
+			if err := setProfile("quick"); err != nil {
+				return nil, err
+			}
+		case "full", "f":
+			if err := setProfile("full"); err != nil {
+				return nil, err
+			}
+		case "long", "l":
+			if err := setProfile("long"); err != nil {
+				return nil, err
+			}
+		case "duration", "d":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			d, err := parseDuration(v)
+			if err != nil {
+				return nil, err
+			}
+			o.duration, durSet = d, true
+		case "only", "o":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range strings.Split(v, ",") {
+				s = strings.ToLower(strings.TrimSpace(s))
+				switch s {
+				case "":
+					continue
+				case "network":
+					s = "net"
+				case "storage", "io":
+					s = "disk"
+				}
+				if !contains(sections, s) {
+					return nil, fmt.Errorf("--only: unknown section %q (cpu,disk,net,ip)", s)
+				}
+				o.only[s] = true
+			}
+		case "json", "j":
+			o.jsonOut = opt()
+		case "md", "markdown":
+			o.mdOut = opt()
+		case "plain":
+			o.plain = true
+		case "no-color", "nocolor":
+			o.noColor = true
+		case "version", "V":
+			o.version = true
+		case "help", "h":
+			o.help = true
+		case "dir":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			o.dir = v
+		case "dpi":
+			o.dpi = "on"
+		case "no-dpi":
+			o.dpi = "off"
+		case "hide-ip":
+			o.hideIP = true
+		default:
+			return nil, fmt.Errorf("unknown flag --%s (see --help)", name)
+		}
+	}
+	if durSet && profileSet == "" {
+		o.profile = "long"
+	}
+	if durSet && o.profile != "long" {
+		return nil, errors.New("--duration only applies to --long")
+	}
+	if o.profile == "long" && o.duration == 0 {
+		o.duration = 2 * time.Hour
+	}
+	if o.jsonOut == "-" && o.mdOut == "-" {
+		return nil, errors.New("--json and --md cannot both write to stdout; give one a file name")
+	}
+	return o, nil
+}
+
+// parseDuration accepts Go durations plus "2h30m", "90" (seconds) and "1d".
+func parseDuration(s string) (time.Duration, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if strings.HasSuffix(s, "d") {
+		var n int
+		if _, err := fmt.Sscanf(s, "%dd", &n); err == nil && n > 0 {
+			return time.Duration(n) * 24 * time.Hour, nil
+		}
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		if d < 10*time.Second {
+			return 0, errors.New("--duration must be at least 10s")
+		}
+		return d, nil
+	}
+	var n int
+	if _, err := fmt.Sscanf(s, "%d", &n); err == nil && fmt.Sprint(n) == s && n >= 10 {
+		return time.Duration(n) * time.Second, nil
+	}
+	return 0, fmt.Errorf("bad --duration %q (examples: 10m, 2h, 90s)", s)
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *options) want(s string) bool { return len(o.only) == 0 || o.only[s] }
+
+const usage = `tested — honest VPS checker: CPU & oversell, disk, network & bufferbloat, IP cleanliness.
+
+usage: tested [profile] [flags]
+
+profiles:
+  --quick            default, ~30 s: system, CPU, disk, nearest speed tests, IP checks
+  --full             ~3-5 min: sustained CPU, disk beyond RAM cache, full mirror matrix, DPI (auto for RU IPs)
+  --long             full + monitoring (default 2h): CPU steal/ops samples and smokeping
+  --duration D       length of the --long phase (10m, 2h, 1d); implies --long
+
+flags:
+  --only LIST        run only these sections: cpu,disk,net,ip (system info is always shown)
+  --json [FILE|-]    write the versioned JSON report (schema_version 1); "-" or nothing = stdout
+  --md [FILE|-]      write a Markdown report
+  --plain            no live status line, plain progress lines
+  --no-color         disable colors (also NO_COLOR=1)
+  --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
+  --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
+  --hide-ip          mask the public IP in all outputs
+  --version          print version
+
+run without installing:
+  curl -sL tested.netkitty.dev | sh
+  curl -sL full.tested.netkitty.dev | sh
+  curl -sL tested.netkitty.dev | sh -s -- --only net,ip --json result.json
+`

@@ -1,0 +1,4 @@
+/tested
+dist/
+*.test
+.tested-*

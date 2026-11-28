@@ -1,0 +1,42 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParseArgs(t *testing.T) {
+	o, err := parseArgs(nil)
+	if err != nil || o.profile != "quick" || o.jsonOut != "" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--full", "--only", "cpu,net", "--json", "--md", "r.md"})
+	if err != nil || o.profile != "full" || !o.only["cpu"] || o.only["disk"] || o.jsonOut != "-" || o.mdOut != "r.md" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--duration", "10m"})
+	if err != nil || o.profile != "long" || o.duration != 10*time.Minute {
+		t.Fatalf("%+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--long"})
+	if err != nil || o.duration != 2*time.Hour {
+		t.Fatalf("%+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--json=-", "--plain"})
+	if err != nil || o.jsonOut != "-" || !o.plain {
+		t.Fatalf("%+v %v", o, err)
+	}
+	for _, bad := range [][]string{{"--full", "--long"}, {"--only", "gpu"}, {"--json", "--md"}, {"--quick", "--duration", "5m"}, {"--wat"}, {"--duration", "1s"}} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Errorf("%v: expected error", bad)
+		}
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	for in, want := range map[string]time.Duration{"10m": 10 * time.Minute, "2h": 2 * time.Hour, "1d": 24 * time.Hour, "90": 90 * time.Second} {
+		if got, err := parseDuration(in); err != nil || got != want {
+			t.Errorf("%s: %v %v", in, got, err)
+		}
+	}
+}
