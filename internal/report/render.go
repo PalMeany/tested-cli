@@ -589,19 +589,37 @@ func (r *Report) WriteText(w io.Writer) {
 	for _, t := range r.Tables() {
 		t.Text(w)
 	}
-	r.WriteVerdict(w)
+	r.WriteVerdict(w, false)
 }
 
-// WriteVerdict prints the verdict block.
-func (r *Report) WriteVerdict(w io.Writer) {
+// WriteVerdict prints the verdict block. Without verbose, areas below A show their
+// top two reasons; with verbose every reason plus what the area needs for an A.
+func (r *Report) WriteVerdict(w io.Writer, verbose bool) {
 	fmt.Fprintf(w, "\n%s %s\n", ui.Bold("Verdict"), ui.Dim(fmt.Sprintf("· %s %s · %s · %s", app.Name, r.Version, r.Profile, dur(r.Seconds))))
 	for _, b := range r.Verdict {
-		line := fmt.Sprintf("  %s %s  %s", ui.Pad(ui.Bold(b.Area), 5), ui.Pad(ui.GradeColor(b.Grade), 2), b.Summary)
-		if len(b.Reasons) > 0 {
-			line += ui.Dim("  — " + strings.Join(b.Reasons, "; "))
+		fmt.Fprintf(w, "  %s %s  %s\n", ui.Pad(ui.Bold(b.Area), 5), ui.Pad(ui.GradeColor(b.Grade), 2), b.Summary)
+		for _, x := range areaReasons(b, verbose) {
+			fmt.Fprintf(w, "          %s\n", ui.Dim("↳ "+x))
 		}
-		fmt.Fprintln(w, line)
+		if verbose && AreaRules[b.Area] != "" {
+			fmt.Fprintf(w, "          %s\n", ui.Dim("  "+AreaRules[b.Area]))
+		}
 	}
+}
+
+// areaReasons are the reasons shown under an area row: none for A grades (unless
+// verbose), the top two by default, all with verbose.
+func areaReasons(b Badge, verbose bool) []string {
+	if verbose {
+		return b.Reasons
+	}
+	if v, ok := order[b.Grade]; !ok || v >= order["A"] {
+		return nil
+	}
+	if len(b.Reasons) > 2 {
+		return b.Reasons[:2]
+	}
+	return b.Reasons
 }
 
 // WriteMarkdown renders a markdown report.
@@ -619,6 +637,12 @@ func (r *Report) WriteMarkdown(w io.Writer) {
 	}
 	if o := r.Overall; o != nil {
 		fmt.Fprintf(w, "\n**Overall: %s** · %s\n\n", o.Grade, o.Verdict)
+		if o.Formula != "" {
+			fmt.Fprintf(w, "_%s_\n\n", o.Formula)
+		}
+		for _, x := range o.Reasons {
+			fmt.Fprintf(w, "- ↳ %s\n", x)
+		}
 		for _, p := range o.Pros {
 			fmt.Fprintf(w, "- ✓ %s\n", p)
 		}

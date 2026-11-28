@@ -29,26 +29,33 @@ func Consensus(geo []Geo) (string, map[string]int, bool) {
 	return best, m, len(m) > 1
 }
 
-// Score computes the 0..100 cleanliness score and human notes.
-func Score(r *Result) (int, []string) {
-	s := 100
-	var notes []string
+// Penalty is one deduction from the 100-point cleanliness score.
+type Penalty struct {
+	Points int    `json:"points"`
+	Text   string `json:"text"`
+}
+
+// Penalties lists every deduction from 100 with a human explanation.
+func Penalties(r *Result) []Penalty {
+	var ps []Penalty
+	add := func(pts int, f string, a ...any) { ps = append(ps, Penalty{pts, fmt.Sprintf(f, a...)}) }
 	if r.DNSBL != nil {
 		major, minor := 0, 0
+		var zs []string
 		for _, h := range r.DNSBL.Listed {
 			if h.Major {
 				major++
 			} else {
 				minor++
 			}
+			zs = append(zs, h.Zone)
 		}
 		pen := major*25 + minor*8
 		if pen > 50 {
 			pen = 50
 		}
-		s -= pen
 		if major+minor > 0 {
-			notes = append(notes, fmt.Sprintf("listed in %d DNSBL (%d major)", major+minor, major))
+			add(pen, "listed in %d DNSBL (%d major): %s", major+minor, major, strings.Join(zs, ", "))
 		}
 	}
 	flags := map[string]bool{}
@@ -56,23 +63,16 @@ func Score(r *Result) (int, []string) {
 		flags[f] = true
 	}
 	if flags["tor"] {
-		s -= 30
-		notes = append(notes, "Tor exit")
+		add(30, "Tor exit")
 	}
 	if flags["abuser"] {
-		s -= 15
-		notes = append(notes, "abuse reports")
+		add(15, "abuse reports")
 	}
 	if flags["proxy"] || flags["vpn"] {
-		s -= 10
-		notes = append(notes, "marked as proxy/VPN")
-	}
-	if r.Hosting {
-		s -= 5
+		add(10, "marked as proxy/VPN")
 	}
 	if r.Mismatch {
-		s -= 10
-		notes = append(notes, "geo databases disagree")
+		add(10, "geo databases disagree (%s)", countries(r.Countries))
 	}
 	pen := 0
 	var bad []string
@@ -80,25 +80,59 @@ func Score(r *Result) (int, []string) {
 		switch sv.Status {
 		case "blocked", "unsupported", "captcha":
 			pen += 6
-			bad = append(bad, sv.Name)
+			bad = append(bad, sv.Name+" ("+sv.Status+")")
 		}
 	}
 	if pen > 30 {
 		pen = 30
 	}
-	s -= pen
 	if len(bad) > 0 {
-		notes = append(notes, "restricted: "+strings.Join(bad, ", "))
+		add(pen, "restricted: %s", strings.Join(bad, ", "))
 	}
-	regionOff := 0
+	var off []string
 	for _, sv := range r.Services {
 		if len(sv.Region) == 2 && r.Country != "" && !strings.EqualFold(sv.Region, r.Country) {
-			regionOff++
+			off = append(off, sv.Name+" → "+strings.ToUpper(sv.Region))
 		}
 	}
-	if regionOff > 0 {
-		s -= 3 * regionOff
-		notes = append(notes, fmt.Sprintf("%d service(s) see another region", regionOff))
+	if len(off) > 0 {
+		add(3*len(off), "%d service(s) see another region: %s", len(off), strings.Join(off, ", "))
+	}
+	if r.Hosting {
+		add(5, "hosting / datacenter IP")
+	}
+	return ps
+}
+
+func countries(m map[string]int) string {
+	type kv struct {
+		k string
+		v int
+	}
+	var xs []kv
+	for k, v := range m {
+		xs = append(xs, kv{k, v})
+	}
+	sort.Slice(xs, func(i, j int) bool {
+		if xs[i].v != xs[j].v {
+			return xs[i].v > xs[j].v
+		}
+		return xs[i].k < xs[j].k
+	})
+	var out []string
+	for _, x := range xs {
+		out = append(out, fmt.Sprintf("%s×%d", x.k, x.v))
+	}
+	return strings.Join(out, " ")
+}
+
+// Score computes the 0..100 cleanliness score and human notes.
+func Score(r *Result) (int, []string) {
+	s := 100
+	var notes []string
+	for _, p := range Penalties(r) {
+		s -= p.Points
+		notes = append(notes, p.Text)
 	}
 	if s < 0 {
 		s = 0

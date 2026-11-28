@@ -104,15 +104,18 @@ func Style() lipgloss.Style { return rend.NewStyle() }
 
 // palette
 var (
-	CText   = lipgloss.Color("#E6E8F0")
-	CKey    = lipgloss.Color("#8A90A6")
-	CDim    = lipgloss.Color("#5C6278")
-	CBorder = lipgloss.Color("#4A5068")
-	CGood   = lipgloss.Color("#34D399")
-	CWarn   = lipgloss.Color("#FBBF24")
-	CBad    = lipgloss.Color("#F87171")
-	CAccent = lipgloss.Color("#A78BFA")
-	CCyan   = lipgloss.Color("#22D3EE")
+	// warm palette of tested.netkitty.dev
+	CText   = lipgloss.Color("#EFE9DF") // --fg
+	CCream  = lipgloss.Color("#F6F2EA") // --cream
+	CKey    = lipgloss.Color("#9A9186") // --mut
+	CDim    = lipgloss.Color("#6D655C") // --dim
+	CBorder = lipgloss.Color("#524940") // --line, lifted for contrast on dark terminals
+	CGood   = lipgloss.Color("#9FCF8F") // --ok
+	CWarn   = lipgloss.Color("#E3B35F") // --warn
+	CBad    = lipgloss.Color("#E2786A") // --bad
+	CAccent = lipgloss.Color("#E8C48A") // --acc
+	CCyan   = lipgloss.Color("#D9B68C") // links / highlights (warm, softer than the accent)
+	CInk    = lipgloss.Color("#141210") // --bg: text on colored pills
 )
 
 func fg(c lipgloss.Color, s string) string {
@@ -153,11 +156,11 @@ func GradeHex(g string) lipgloss.Color {
 	case strings.HasPrefix(g, "A"):
 		return CGood
 	case g == "B":
-		return lipgloss.Color("#A3E635")
+		return lipgloss.Color("#C4D680")
 	case g == "C":
 		return CWarn
 	case g == "D":
-		return lipgloss.Color("#FB923C")
+		return lipgloss.Color("#E39660")
 	case g == "F":
 		return CBad
 	}
@@ -177,7 +180,7 @@ func GradeBadge(g string) string {
 	if !Color {
 		return "[" + g + "]"
 	}
-	return rend.NewStyle().Bold(true).Foreground(lipgloss.Color("#0B0D14")).Background(GradeHex(g)).Render(" " + g + " ")
+	return rend.NewStyle().Bold(true).Foreground(CInk).Background(GradeHex(g)).Render(" " + g + " ")
 }
 
 // IsTTY reports whether f is a character device.

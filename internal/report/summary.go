@@ -16,14 +16,32 @@ type Summary struct {
 	Verdict string   `json:"verdict"`
 	Pros    []string `json:"pros,omitempty"`
 	Cons    []string `json:"cons,omitempty"`
+	// Formula is how the grade was computed, e.g. "mean(CPU A, Disk B, Net A, IP D) = 4.0 → B".
+	Formula string `json:"formula,omitempty"`
+	// Reasons explain why the overall grade is below A: a cap and the areas that pulled it down.
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 var byOrder = map[int]string{6: "A+", 5: "A", 4: "B", 3: "C", 2: "D", 1: "F"}
 
 // Overall combines area grades: the rounded mean, but never more than two steps
 // above the worst area (one F caps the machine at C).
-func Overall(bs []Badge) string {
+func Overall(bs []Badge) string { return Explain(bs).Grade }
+
+// Explanation is the overall grade with the arithmetic behind it.
+type Explanation struct {
+	Grade   string
+	Mean    float64 // mean of the area grades on the A+=6 … F=1 scale
+	Formula string
+	Capped  string // non-empty when the worst+2 or the A+ rule lowered the grade
+	Reasons []string
+}
+
+// Explain computes the overall grade and explains it.
+func Explain(bs []Badge) Explanation {
 	sum, n, worst := 0, 0, 7
+	worstArea := ""
+	var terms []string
 	for _, b := range bs {
 		v, ok := order[b.Grade]
 		if !ok {
@@ -31,22 +49,62 @@ func Overall(bs []Badge) string {
 		}
 		sum += v
 		n++
+		terms = append(terms, b.Area+" "+b.Grade)
 		if v < worst {
-			worst = v
+			worst, worstArea = v, b.Area
 		}
 	}
 	if n == 0 {
-		return "?"
+		return Explanation{Grade: "?", Formula: "no graded areas"}
 	}
-	g := int(math.Round(float64(sum) / float64(n)))
+	e := Explanation{Mean: float64(sum) / float64(n)}
+	g := int(math.Round(e.Mean))
+	e.Formula = fmt.Sprintf("mean(%s) = %.2f → %s", strings.Join(terms, ", "), e.Mean, byOrder[g])
 	if g > worst+2 {
 		g = worst + 2
+		e.Capped = fmt.Sprintf("capped at %s by %s (%s): overall is at most 2 grades above the worst area", byOrder[g], worstArea, byOrder[worst])
+		e.Formula += fmt.Sprintf(" → capped at %s (worst+2)", byOrder[g])
 	}
 	if g == 6 && worst < 6 {
 		g = 5
+		e.Capped = "A+ needs every area at A+"
+		e.Formula += " → A (A+ needs all A+)"
 	}
-	return byOrder[g]
+	e.Grade = byOrder[g]
+	if e.Capped != "" {
+		e.Reasons = append(e.Reasons, e.Capped)
+	}
+	if g < 5 {
+		// the areas below A, worst first, with their main reason
+		low := make([]Badge, 0, len(bs))
+		for _, b := range bs {
+			if v, ok := order[b.Grade]; ok && v < 5 {
+				low = append(low, b)
+			}
+		}
+		sort.SliceStable(low, func(i, j int) bool { return order[low[i].Grade] < order[low[j].Grade] })
+		for _, b := range low {
+			t := fmt.Sprintf("%s %s", b.Area, b.Grade)
+			if len(b.Reasons) > 0 {
+				t += ": " + b.Reasons[0]
+			}
+			e.Reasons = append(e.Reasons, "pulled down by "+t)
+		}
+	}
+	return e
 }
+
+// AreaRules is what each area needs for an A (shown with --verbose).
+var AreaRules = map[string]string{
+	"CPU":  "A: steal <1%, multi-core scaling ≥85%, sustained drop <6%",
+	"Disk": "A: 4K rand read ≥50k IOPS, 4K rand write ≥30k IOPS, seq write ≥100 MB/s, no cache cliff",
+	"Net":  "A: download ≥900 Mbps, bufferbloat A, loss <2% to every mirror",
+	"IP":   "A: score ≥90/100 (B ≥75, C ≥60, D ≥40)",
+	"Long": "A: steal max <2%, CPU cv <5%, loss <1%",
+}
+
+// OverallRule is the overall grade rule in one line.
+const OverallRule = "overall = rounded mean of area grades (A+=6 … F=1), at most worst+2; A+ only if every area is A+"
 
 // VerdictText is the one-phrase meaning of an overall grade.
 func VerdictText(g string) string {
@@ -241,18 +299,32 @@ func top(ps []point, n int) []string {
 }
 
 func (r *Report) summarize() {
-	g := Overall(r.Verdict)
+	e := Explain(r.Verdict)
 	pros, cons := r.Highlights(3)
-	r.Overall = &Summary{Grade: g, Verdict: VerdictText(g), Pros: pros, Cons: cons}
+	r.Overall = &Summary{Grade: e.Grade, Verdict: VerdictText(e.Grade), Pros: pros, Cons: cons, Formula: e.Formula, Reasons: e.Reasons}
 }
 
 // WritePlainSummary prints the overall grade with pros/cons (plain mode).
-func (r *Report) WritePlainSummary(w io.Writer) {
+// verbose adds the formula and every reason.
+func (r *Report) WritePlainSummary(w io.Writer, verbose bool) {
 	s := r.Overall
 	if s == nil {
 		return
 	}
 	fmt.Fprintf(w, "\n%s %s · %s\n", ui.Bold("Overall"), ui.GradeColor(s.Grade), s.Verdict)
+	reasons := s.Reasons
+	if !verbose && len(reasons) > 1 {
+		reasons = reasons[:1]
+	}
+	for _, x := range reasons {
+		fmt.Fprintf(w, "  %s\n", ui.Dim("↳ "+x))
+	}
+	if verbose {
+		if s.Formula != "" {
+			fmt.Fprintf(w, "  %s\n", ui.Dim("= "+s.Formula))
+		}
+		fmt.Fprintf(w, "  %s\n", ui.Dim("rule: "+OverallRule))
+	}
 	for _, p := range s.Pros {
 		fmt.Fprintf(w, "  + %s\n", p)
 	}

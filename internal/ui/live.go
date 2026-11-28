@@ -99,7 +99,7 @@ func (l *Live) Line(i int, width int) string {
 		if t > 0.5 {
 			t = 1 - t
 		}
-		fr = Style().Bold(true).Foreground(Ramp(t*2, gPurple, gCyan).Color()).Render(fr)
+		fr = Style().Bold(true).Foreground(Ramp(t*2, gGold, gCream).Color()).Render(fr)
 	}
 	now := time.Now()
 	head := fmt.Sprintf("%s %s %s", fr, Bold(strings.ToUpper(l.section)), Text(l.msg))

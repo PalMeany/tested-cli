@@ -60,7 +60,7 @@ func TestWidgetsPlainAndColor(t *testing.T) {
 	if s := Spark([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 0, false); s != "▁▂▃▄▅▆▇█" {
 		t.Fatalf("spark %q", s)
 	}
-	if Gradient("abc", gPurple, gCyan) != "abc" || GradeBadge("A") != "[A]" {
+	if Gradient("abc", gCream, gAmber) != "abc" || GradeBadge("A") != "[A]" {
 		t.Fatal("no-color widgets must be plain")
 	}
 	Setup(Resolved{Color: true, Fancy: true, Profile: termenv.TrueColor})
@@ -70,7 +70,7 @@ func TestWidgetsPlainAndColor(t *testing.T) {
 		t.Fatalf("truecolor bar %q", b)
 	}
 	// first cell red, last green
-	if !strings.Contains(b, "38;2;248;113;113") || !strings.Contains(b, "38;2;52;211;153") {
+	if !strings.Contains(b, "38;2;226;120;10") || !strings.Contains(b, "38;2;159;207;14") {
 		t.Fatalf("bar ramp %q", b)
 	}
 	if g := Brand("tested-cli"); strings.Count(g, "38;2;") != 10 || Strip(g) != "tested-cli" {

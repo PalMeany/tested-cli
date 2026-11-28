@@ -243,10 +243,10 @@ func writeReports(o *options, r *report.Report, h out) int {
 		if len(links) == 0 {
 			links = append(links, "save it: --json result.json · --md result.md · "+strings.TrimPrefix(app.Repo, "https://"))
 		}
-		vb.WriteString(r.Final(h.width, links))
+		vb.WriteString(r.Final(h.width, links, o.verbose))
 	} else {
-		r.WriteVerdict(&vb)
-		r.WritePlainSummary(&vb)
+		r.WriteVerdict(&vb, o.verbose)
+		r.WritePlainSummary(&vb, o.verbose)
 	}
 	io.WriteString(h.w, vb.String())
 

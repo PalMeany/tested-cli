@@ -21,7 +21,7 @@ curl -sL tested.netkitty.dev | sh -s -- --only net,ip --json result.json
 curl -sL full.tested.netkitty.dev | sh -s -- --md - > report.md
 curl -sL long.tested.netkitty.dev | sh -s -- --duration 30m
 curl -sL tested.netkitty.dev | sh -s -- --install        # keep it in /usr/local/bin (or ~/.local/bin)
-TESTED_VERSION=v0.2.0 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a release
+TESTED_VERSION=v0.2.1 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a release
 ```
 
 ## What is measured
@@ -99,16 +99,27 @@ Plain mode — `--plain`, or automatically when stdout is not a terminal (pipes,
 prints simple aligned tables without any escape codes or box characters, plus:
 
 ```
-Verdict · tested v0.1.0 · quick · 25s
+Verdict · tested v0.2.1 · quick · 25s
   CPU   A   2620/5079 pts · steal 0.3%
   Disk  B   44.2k/48.0k IOPS 4K · 10.09 GB/s
+          ↳ 4K rand read 44.2k IOPS (<50k for A) → B
   Net   A   7.82 Gbps↓ 17.20 Gbps↑ · bloat +1 ms
-  IP    C   60/100 · PL · hosting · 1 DNSBL · 13/13 services ok  — listed in 1 DNSBL (1 major); geo databases disagree
+  IP    D   57/100 · PL · hosting · 1 DNSBL · 22/22 services ok
+          ↳ −25 listed in 1 DNSBL (1 major): b.barracudacentral.org
+          ↳ −10 geo databases disagree (PL×7 IQ×1)
 
 Overall B · Good — solid server with minor caveats
+  ↳ pulled down by IP D: −25 listed in 1 DNSBL (1 major): b.barracudacentral.org
   + No CPU steal (max 0.3%) — no signs of oversell
   - IP listed in 1 DNSBL: b.barracudacentral.org
 ```
+
+Every area below A says why, with the number and the threshold it missed (IP lists each
+deduction from 100). `-v` / `--verbose` expands the full breakdown: every reason, what each
+area needs for an A, and how the overall grade was computed
+(`mean(CPU A, Disk B, Net A, IP D) = 4.00 → B`; one area can cap it at worst+2). The same goes
+to JSON as `overall.formula` / `overall.reasons`. On a terminal the version line and the
+"save it" hint sit under the Verdict card, so the card screenshots clean.
 
 `NO_COLOR=1` / `--color never` on a terminal keeps the boxed layout with zero ANSI escapes;
 `--color always` forces truecolor even into a pipe (screenshots: `tested --render r.json --color always | freeze`).
@@ -133,6 +144,7 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 --dir PATH                     where to put the disk test file (default: current dir)
 --dpi | --no-dpi               force / skip DPI probes (default: auto for Russian IPs)
 --hide-ip                      mask the public IP in all outputs
+-v, --verbose                  full grade breakdown in the verdict
 --version
 ```
 

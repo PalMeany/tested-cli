@@ -21,6 +21,7 @@ type options struct {
 	dir      string
 	dpi      string // auto, on, off
 	hideIP   bool
+	verbose  bool // full grade breakdown in the verdict
 }
 
 var sections = []string{"cpu", "disk", "net", "ip"}
@@ -150,6 +151,8 @@ func parseArgs(args []string) (*options, error) {
 			o.dpi = "off"
 		case "hide-ip":
 			o.hideIP = true
+		case "verbose", "v":
+			o.verbose = true
 		default:
 			return nil, fmt.Errorf("unknown flag --%s (see --help)", name)
 		}
@@ -223,6 +226,7 @@ flags:
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
   --hide-ip          mask the public IP in all outputs
+  -v, --verbose      full grade breakdown: every reason, the A thresholds and the overall formula
   --version          print version
 
 run without installing:

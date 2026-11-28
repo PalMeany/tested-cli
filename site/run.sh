@@ -6,7 +6,7 @@
 #   wget -qO- tested.netkitty.dev | sh -s -- --only net,ip --json result.json
 #   curl -sL tested.netkitty.dev | sh -s -- --install        # put the binary into /usr/local/bin (or ~/.local/bin)
 # the binary goes to a temp dir, is checked against SHA256SUMS, runs and is removed.
-# TESTED_VERSION=v0.2.0 pins a release.
+# TESTED_VERSION=v0.2.1 pins a release.
 set -e
 REPO="PalMeany/tested-cli"
 VER="${TESTED_VERSION:-latest}"

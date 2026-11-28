@@ -50,3 +50,15 @@ func TestParseDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestVerboseFlag(t *testing.T) {
+	for _, a := range []string{"-v", "--verbose"} {
+		o, err := parseArgs([]string{a})
+		if err != nil || !o.verbose {
+			t.Fatalf("%s: %+v %v", a, o, err)
+		}
+	}
+	if o, _ := parseArgs([]string{"-V"}); !o.version || o.verbose {
+		t.Fatalf("-V must stay --version")
+	}
+}

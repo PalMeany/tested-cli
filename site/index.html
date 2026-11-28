@@ -73,14 +73,22 @@ curl -sL long.tested.netkitty.dev | sh -s -- --duration 30m
 curl -sL tested.netkitty.dev | sh -s -- --install
 
 --quick --full --long --duration 10m --only cpu,disk,net,ip
---json [file|-] --md [file|-] --plain --color always|never --dir PATH --dpi --no-dpi --hide-ip</pre>
+--json [file|-] --md [file|-] --plain --color always|never --dir PATH --dpi --no-dpi --hide-ip -v|--verbose</pre>
 
 <h2>Вердикт</h2>
-<pre>Verdict <i>· tested v0.2.0 · quick · 41s</i>
+<pre>Verdict <i>· tested v0.2.1 · quick · 41s</i>
   <b>CPU</b>   <span class="a">A</span>   1180/2290 pts · steal 0.2%
   <b>Disk</b>  <span class="b">B</span>   38.1k/21.4k IOPS 4K · 1.42 GB/s
+          <i>↳ 4K rand read 38.1k IOPS (&lt;50k for A) → B</i>
+          <i>↳ 4K rand write 21.4k IOPS (&lt;30k for A) → B</i>
   <b>Net</b>   <span class="a">A</span>   941 Mbps↓ 902 Mbps↑ · bloat +3 ms
-  <b>IP</b>    <span class="c">C</span>   68/100 · DE · hosting · 1 DNSBL · 9/12 services ok</pre>
+  <b>IP</b>    <span class="c">C</span>   68/100 · DE · hosting · 1 DNSBL · 9/12 services ok
+          <i>↳ −25 listed in 1 DNSBL (1 major): b.barracudacentral.org</i>
+          <i>↳ −5 hosting / datacenter IP</i>
+
+<b>Overall</b> <span class="b">B</span> · Good — solid server with minor caveats
+  <i>↳ pulled down by IP C: −25 listed in 1 DNSBL (1 major): b.barracudacentral.org</i></pre>
+<p>У каждой секции ниже A — конкретная причина с цифрой и порогом. <code>-v</code> / <code>--verbose</code> раскрывает разбор целиком: все причины, что нужно секции для A и как посчитан общий балл — <code>mean(CPU A, Disk B, Net A, IP C) = 4.25 → B</code>, а одна слабая секция ограничивает итог уровнем worst+2.</p>
 
 <footer>
   <a href="https://github.com/PalMeany/tested-cli">github.com/PalMeany/tested-cli</a>

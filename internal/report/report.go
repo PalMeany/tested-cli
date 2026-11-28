@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,6 +86,7 @@ func down(g string) string {
 }
 
 // GradeCPU grades steal, multi-core scaling and sustained drop.
+// A needs: steal < 1%, scaling ≥ 85% of the thread count, sustained drop < 6%.
 func GradeCPU(c *cpubench.Result) Badge {
 	b := Badge{Area: "CPU"}
 	steal := c.StealMax
@@ -100,31 +102,36 @@ func GradeCPU(c *cpubench.Result) Badge {
 		g = "B"
 	}
 	if steal >= 1 {
-		b.Reasons = append(b.Reasons, fmt.Sprintf("steal %.1f%%", steal))
+		b.Reasons = append(b.Reasons, fmt.Sprintf("steal %.1f%% (<1%% for A) → %s", steal, g))
 	}
 	if c.Threads > 1 && c.Scaling > 0 {
+		sg := ""
 		switch {
 		case c.Scaling < 50:
-			g = Worst(g, "D")
-			b.Reasons = append(b.Reasons, fmt.Sprintf("multi-core scaling %.0f%%", c.Scaling))
+			sg = "D"
 		case c.Scaling < 70:
-			g = Worst(g, "C")
-			b.Reasons = append(b.Reasons, fmt.Sprintf("multi-core scaling %.0f%%", c.Scaling))
+			sg = "C"
 		case c.Scaling < 85:
-			g = Worst(g, "B")
+			sg = "B"
+		}
+		if sg != "" {
+			g = Worst(g, sg)
+			b.Reasons = append(b.Reasons, fmt.Sprintf("multi-core scaling %.0f%% over %d threads (≥85%% for A) → %s", c.Scaling, c.Threads, sg))
 		}
 	}
 	if s := c.Sustained; s != nil {
+		sg := ""
 		switch {
 		case s.DropPct >= 25:
-			g = Worst(g, "D")
+			sg = "D"
 		case s.DropPct >= 12:
-			g = Worst(g, "C")
+			sg = "C"
 		case s.DropPct >= 6:
-			g = Worst(g, "B")
+			sg = "B"
 		}
-		if s.DropPct >= 6 {
-			b.Reasons = append(b.Reasons, fmt.Sprintf("sustained drop %.0f%%", s.DropPct))
+		if sg != "" {
+			g = Worst(g, sg)
+			b.Reasons = append(b.Reasons, fmt.Sprintf("sustained drop %.0f%% over %.0f s (<6%% for A) → %s", s.DropPct, s.Seconds, sg))
 		}
 	}
 	b.Grade = g
@@ -147,6 +154,7 @@ func iopsGrade(iops float64, a, b, c, d float64) string {
 }
 
 // GradeDisk grades 4K QD16 random read/write IOPS and sequential throughput.
+// A needs: 4K random read ≥ 50k IOPS, 4K random write ≥ 30k IOPS, seq write ≥ 100 MB/s, no cache cliff.
 func GradeDisk(d *disk.Result) Badge {
 	b := Badge{Area: "Disk"}
 	if d.Error != "" || d.RandRead == nil || d.RandWrite == nil {
@@ -156,17 +164,26 @@ func GradeDisk(d *disk.Result) Badge {
 		}
 		return b
 	}
-	g := Worst(iopsGrade(d.RandRead.IOPS, 50000, 15000, 4000, 1000), iopsGrade(d.RandWrite.IOPS, 30000, 8000, 2000, 500))
+	rg := iopsGrade(d.RandRead.IOPS, 50000, 15000, 4000, 1000)
+	wg := iopsGrade(d.RandWrite.IOPS, 30000, 8000, 2000, 500)
+	if rg != "A" {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("4K rand read %s IOPS (<50k for A) → %s", kfmt(d.RandRead.IOPS), rg))
+	}
+	if wg != "A" {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("4K rand write %s IOPS (<30k for A) → %s", kfmt(d.RandWrite.IOPS), wg))
+	}
+	g := Worst(rg, wg)
 	if d.SeqWrite != nil && d.SeqWrite.MBps < 100 {
-		g = Worst(g, down(iopsGrade(d.SeqWrite.MBps, 1000, 400, 150, 50)))
-		b.Reasons = append(b.Reasons, fmt.Sprintf("seq write %.0f MB/s", d.SeqWrite.MBps))
+		sg := down(iopsGrade(d.SeqWrite.MBps, 1000, 400, 150, 50))
+		g = Worst(g, sg)
+		b.Reasons = append(b.Reasons, fmt.Sprintf("seq write %.0f MB/s (≥100 MB/s expected) → %s", d.SeqWrite.MBps, sg))
 	}
 	if d.SustMBps > 0 && d.BurstMBps > 0 && d.SustMBps < d.BurstMBps*0.5 {
 		g = Worst(g, "C")
-		b.Reasons = append(b.Reasons, fmt.Sprintf("write cache cliff %.0f→%.0f MB/s", d.BurstMBps, d.SustMBps))
+		b.Reasons = append(b.Reasons, fmt.Sprintf("write cache cliff %.0f→%.0f MB/s (sustained <50%% of burst) → C", d.BurstMBps, d.SustMBps))
 	}
 	if !d.Direct {
-		b.Reasons = append(b.Reasons, "no O_DIRECT ("+d.Mode+")")
+		b.Reasons = append(b.Reasons, "no O_DIRECT ("+d.Mode+"): page cache may inflate the numbers")
 	}
 	b.Grade = g
 	b.Summary = fmt.Sprintf("%s/%s IOPS 4K · %s", kfmt(d.RandRead.IOPS), kfmt(d.RandWrite.IOPS), mbfmt(seqMB(d)))
@@ -184,12 +201,16 @@ func seqMB(d *disk.Result) float64 {
 }
 
 // GradeNet grades best throughput, bufferbloat and loss.
+// A needs: best download ≥ 900 Mbps, bufferbloat grade A, < 2% loss to every reachable mirror.
 func GradeNet(n *netbench.Result) Badge {
 	b := Badge{Area: "Net"}
 	g := iopsGrade(n.BestDL, 900, 400, 100, 30)
-	if n.BestDL == 0 {
+	switch {
+	case n.BestDL == 0:
 		g = "F"
-		b.Reasons = append(b.Reasons, "no download succeeded")
+		b.Reasons = append(b.Reasons, "no download succeeded → F")
+	case g != "A":
+		b.Reasons = append(b.Reasons, fmt.Sprintf("download %s (<900 Mbps for A) → %s", mbps(n.BestDL), g))
 	}
 	if n.BloatGrade != "" {
 		bg := n.BloatGrade
@@ -198,28 +219,41 @@ func GradeNet(n *netbench.Result) Badge {
 		}
 		g = Worst(g, bg)
 		if order[bg] <= order["B"] {
-			b.Reasons = append(b.Reasons, fmt.Sprintf("bufferbloat +%.0f ms", n.BloatMs))
+			b.Reasons = append(b.Reasons, fmt.Sprintf("bufferbloat +%.0f ms under load (grade %s) → %s", n.BloatMs, n.BloatGrade, bg))
 		}
 	}
-	lossy := 0
+	lossy, worst, worstName := 0, 0.0, ""
 	for _, p := range n.Pings {
 		if p.Recv > 0 && p.LossPct >= 2 {
 			lossy++
+			if p.LossPct > worst {
+				worst, worstName = p.LossPct, p.City
+			}
 		}
 	}
 	if lossy > 0 {
 		g = Worst(g, down(g))
-		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss to %d target(s)", lossy))
+		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss ≥2%% to %d mirror(s), worst %.1f%% (%s) → −1 grade", lossy, worst, worstName))
 	}
 	b.Grade = g
 	b.Summary = fmt.Sprintf("%s↓ %s↑ · bloat +%.0f ms", mbps(n.BestDL), mbps(n.BestUL), n.BloatMs)
 	return b
 }
 
-// GradeIP maps the cleanliness score.
+// GradeIP maps the cleanliness score (A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40).
+// Reasons list every deduction from 100; they are recomputed from the raw data so
+// that old saved reports (whose notes had no points) render the same way.
 func GradeIP(ip *ipcheck.Result) Badge {
 	b := Badge{Area: "IP"}
 	s := ip.Score
+	pens := ipcheck.Penalties(ip)
+	if len(ip.Geo) > 0 || ip.DNSBL != nil || len(ip.Services) > 0 {
+		s = 100
+		for _, p := range pens {
+			s -= p.Points
+		}
+		s = max(s, 0)
+	}
 	switch {
 	case s >= 90:
 		b.Grade = "A"
@@ -232,7 +266,24 @@ func GradeIP(ip *ipcheck.Result) Badge {
 	default:
 		b.Grade = "F"
 	}
-	b.Reasons = ip.Notes
+	sort.SliceStable(pens, func(i, j int) bool { return pens[i].Points > pens[j].Points })
+	for _, p := range pens {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("−%d %s", p.Points, p.Text))
+	}
+	if b.Grade != "A" {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("score %d/100 (≥90 for A) → %s", s, b.Grade))
+	}
+	known := strings.Join(b.Reasons, "\n")
+	for _, n := range ip.Notes { // notes without a penalty (DPI, offline)
+		if strings.HasPrefix(n, "DPI") || strings.HasPrefix(n, "no public IP") {
+			if !strings.Contains(known, n) {
+				b.Reasons = append(b.Reasons, n)
+			}
+		}
+	}
+	if len(pens) == 0 && len(ip.Geo) == 0 && ip.DNSBL == nil && len(ip.Services) == 0 {
+		b.Reasons = ip.Notes
+	}
 	parts := []string{fmt.Sprintf("%d/100", s)}
 	if ip.Country != "" {
 		parts = append(parts, ip.Country)
@@ -243,14 +294,7 @@ func GradeIP(ip *ipcheck.Result) Badge {
 	if ip.DNSBL != nil {
 		parts = append(parts, fmt.Sprintf("%d DNSBL", len(ip.DNSBL.Listed)))
 	}
-	blocked := 0
-	for _, sv := range ip.Services {
-		if sv.Status != "ok" && sv.Status != "error" {
-			blocked++
-		}
-	}
 	parts = append(parts, fmt.Sprintf("%d/%d services ok", countOK(ip.Services), len(ip.Services)))
-	_ = blocked
 	b.Summary = strings.Join(parts, " · ")
 	return b
 }
@@ -281,32 +325,51 @@ func (r *Report) Grade() {
 		r.Verdict = append(r.Verdict, GradeIP(r.IP))
 	}
 	if r.Long != nil {
-		b := Badge{Area: "Long"}
-		g := "A"
-		if r.Long.StealMax >= 5 || r.Long.CPUCV >= 10 {
-			g = "C"
-		} else if r.Long.StealMax >= 2 || r.Long.CPUCV >= 5 {
-			g = "B"
-		}
-		loss := 0.0
-		spikes := 0
-		for _, t := range r.Long.Targets {
-			if t.LossPct > loss {
-				loss = t.LossPct
-			}
-			spikes += t.Spikes
-		}
-		if loss >= 1 {
-			g = Worst(g, "C")
-		}
-		if loss >= 5 {
-			g = Worst(g, "D")
-		}
-		b.Grade = g
-		b.Summary = fmt.Sprintf("cpu cv %.1f%% · steal max %.1f%% · loss %.2f%% · %d spikes", r.Long.CPUCV, r.Long.StealMax, loss, spikes)
-		r.Verdict = append(r.Verdict, b)
+		r.Verdict = append(r.Verdict, GradeLong(r.Long))
 	}
 	r.summarize()
+}
+
+// GradeLong grades the monitoring phase.
+// A needs: steal max < 2%, CPU ops cv < 5%, packet loss < 1% to every target.
+func GradeLong(l *long.Result) Badge {
+	b := Badge{Area: "Long"}
+	g := "A"
+	switch {
+	case l.StealMax >= 5:
+		g = "C"
+		b.Reasons = append(b.Reasons, fmt.Sprintf("steal max %.1f%% (<2%% for A) → C", l.StealMax))
+	case l.StealMax >= 2:
+		g = "B"
+		b.Reasons = append(b.Reasons, fmt.Sprintf("steal max %.1f%% (<2%% for A) → B", l.StealMax))
+	}
+	switch {
+	case l.CPUCV >= 10:
+		g = Worst(g, "C")
+		b.Reasons = append(b.Reasons, fmt.Sprintf("cpu cv %.1f%% (<5%% for A) → C", l.CPUCV))
+	case l.CPUCV >= 5:
+		g = Worst(g, "B")
+		b.Reasons = append(b.Reasons, fmt.Sprintf("cpu cv %.1f%% (<5%% for A) → B", l.CPUCV))
+	}
+	loss, lossName := 0.0, ""
+	spikes := 0
+	for _, t := range l.Targets {
+		if t.LossPct > loss {
+			loss, lossName = t.LossPct, t.City
+		}
+		spikes += t.Spikes
+	}
+	switch {
+	case loss >= 5:
+		g = Worst(g, "D")
+		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss %.2f%% to %s (<1%% for A) → D", loss, lossName))
+	case loss >= 1:
+		g = Worst(g, "C")
+		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss %.2f%% to %s (<1%% for A) → C", loss, lossName))
+	}
+	b.Grade = g
+	b.Summary = fmt.Sprintf("cpu cv %.1f%% · steal max %.1f%% · loss %.2f%% · %d spikes", l.CPUCV, l.StealMax, loss, spikes)
+	return b
 }
 
 func kfmt(v float64) string {

@@ -57,7 +57,7 @@ func fixture() *Report {
 
 func fancyAll(r *Report, w int) string {
 	host := &ipcheck.Geo{IP: "203.0.113.7", City: "Frankfurt", Country: "DE", ASN: 64500, Org: "Example Hosting GmbH"}
-	return Header(r.Version, r.Profile, "1h", w) + r.HostCard(host, w) + r.Pretty(w, "cpu", "disk", "net", "ip", "dpi", "long") + r.Final(w, []string{"JSON report  r.json"})
+	return Header(r.Version, r.Profile, "1h", w) + r.HostCard(host, w) + r.Pretty(w, "cpu", "disk", "net", "ip", "dpi", "long") + r.Final(w, []string{"JSON report  r.json"}, false)
 }
 
 func TestPrettyWidths(t *testing.T) {
@@ -125,8 +125,8 @@ func TestPlainModeHasNoEscapesOrBoxes(t *testing.T) {
 	for _, tb := range r.Tables() {
 		tb.Text(&b)
 	}
-	r.WriteVerdict(&b)
-	r.WritePlainSummary(&b)
+	r.WriteVerdict(&b, false)
+	r.WritePlainSummary(&b, false)
 	s := b.String()
 	if strings.ContainsAny(s, "\x1b╭╮╰╯▰") {
 		t.Fatal("plain output must stay escape- and box-free")

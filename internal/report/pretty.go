@@ -27,7 +27,7 @@ func Header(version, profile, extra string, w int) string {
 	if gap := w - ui.VisibleLen(line) - ui.VisibleLen(repo) - 2; gap >= 2 {
 		line += strings.Repeat(" ", gap) + repo
 	}
-	rule := ui.Gradient(strings.Repeat("━", w), ui.Hex("#A78BFA"), ui.Hex("#818CF8"), ui.Hex("#22D3EE"))
+	rule := ui.Gradient(strings.Repeat("━", w), ui.Hex("#F6F2EA"), ui.Hex("#E8C48A"), ui.Hex("#D4A36A"))
 	if !ui.Color {
 		rule = ui.Dim(strings.Repeat("━", w))
 	}
@@ -839,8 +839,10 @@ func (r *Report) longBox(w int) string {
 	return ui.Box(title("◷", "Long run", dur(l.Seconds)), r.badge("Long"), body, w)
 }
 
-// Final is the closing card: big grade letter, area grades, pros/cons and links.
-func (r *Report) Final(w int, links []string) string {
+// Final is the closing card: big grade letter, area grades with the reasons behind
+// them, pros/cons. The version line, links and errors go under the card, so the
+// card itself can be screenshotted clean. verbose expands the full grade breakdown.
+func (r *Report) Final(w int, links []string, verbose bool) string {
 	s := r.Overall
 	if s == nil {
 		r.summarize()
@@ -903,18 +905,70 @@ func (r *Report) Final(w int, links []string) string {
 	for _, b := range r.Verdict {
 		l := ui.Key(ui.Pad(b.Area, 5)) + " " + ui.Pad(ui.GradeColor(b.Grade), 2) + "  " + ui.Text(b.Summary)
 		body = append(body, ui.Truncate(l, iw))
+		for _, x := range areaReasons(b, verbose) {
+			body = append(body, reasonLines("↳ "+x, 10, iw, verbose)...)
+		}
+		if verbose && AreaRules[b.Area] != "" {
+			body = append(body, reasonLines(AreaRules[b.Area], 12, iw, true)...)
+		}
 	}
-	foot := fmt.Sprintf("%s %s · %s · %s", app.Name+"-cli", r.Version, r.Profile, dur(r.Seconds))
-	body = append(body, "", ui.Dim(foot))
-	for _, l := range links {
-		body = append(body, ui.Key("→ ")+ui.Cyan(l))
-	}
-	if len(r.Errors) > 0 {
-		body = append(body, ui.Icon(1)+" "+ui.Yellow(strings.Join(r.Errors, "; ")))
+	if verbose {
+		body = append(body, "", ui.Key("Overall")+" "+ui.GradeColor(s.Grade)+"  "+ui.Text(s.Formula))
+		for _, x := range s.Reasons {
+			body = append(body, reasonLines("↳ "+x, 10, iw, true)...)
+		}
+		body = append(body, reasonLines(OverallRule, 12, iw, true)...)
+	} else if len(s.Reasons) > 0 {
+		body = append(body, "", ui.Truncate(ui.Key("Overall")+" "+ui.GradeColor(s.Grade)+"  "+ui.Dim("↳ "+s.Reasons[0]), iw))
 	}
 	tt := ui.Bold("Verdict")
 	if ui.Color {
 		tt = ui.Brand("Verdict")
 	}
-	return "\n" + ui.Box(ui.Accent("★")+" "+tt, ui.Pill("overall "+s.Grade, ui.GradeHex(s.Grade)), body, w)
+	out := "\n" + ui.Box(ui.Accent("★")+" "+tt, ui.Pill("overall "+s.Grade, ui.GradeHex(s.Grade)), body, w)
+	// footer under the card
+	foot := []string{ui.Dim(fmt.Sprintf("%s %s · %s · %s", app.Name+"-cli", r.Version, r.Profile, dur(r.Seconds)))}
+	for _, l := range links {
+		foot = append(foot, ui.Key("→ ")+ui.Cyan(l))
+	}
+	if len(r.Errors) > 0 {
+		foot = append(foot, ui.Icon(1)+" "+ui.Yellow(strings.Join(r.Errors, "; ")))
+	}
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	for _, l := range foot {
+		out += ui.Truncate("  "+l, w) + "\n"
+	}
+	return out
+}
+
+// reasonLines renders a dim reason indented by ind: truncated to one line, or
+// word-wrapped (continuations aligned after "↳ ") when wrap is set.
+func reasonLines(text string, ind, w int, wrap bool) []string {
+	pad := strings.Repeat(" ", ind)
+	if !wrap {
+		return []string{ui.Truncate(pad+ui.Dim(text), w)}
+	}
+	cont := pad
+	if strings.HasPrefix(text, "↳ ") {
+		cont += "  "
+	}
+	var lines []string
+	cur, prefix := "", pad
+	for _, word := range strings.Fields(text) {
+		if cur != "" && ui.VisibleLen(prefix+cur+" "+word) > w {
+			lines = append(lines, prefix+ui.Dim(cur))
+			cur, prefix = "", cont
+		}
+		if cur != "" {
+			cur += " "
+		}
+		cur += word
+	}
+	lines = append(lines, prefix+ui.Dim(cur))
+	for i := range lines {
+		lines[i] = ui.Truncate(lines[i], w)
+	}
+	return lines
 }

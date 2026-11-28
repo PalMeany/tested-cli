@@ -23,7 +23,7 @@ func TestReportRenderAndJSON(t *testing.T) {
 	for _, tb := range r.Tables() {
 		tb.Text(&b)
 	}
-	r.WriteVerdict(&b)
+	r.WriteVerdict(&b, false)
 	out := b.String()
 	for _, want := range []string{"Warsaw", "+0 ms", "server stopped sending", "Google", "Verdict"} {
 		if !strings.Contains(out, want) {

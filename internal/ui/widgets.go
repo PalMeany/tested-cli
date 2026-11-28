@@ -40,12 +40,13 @@ func Ramp(t float64, stops ...RGB) RGB {
 }
 
 var (
-	gPurple = Hex("#A78BFA")
-	gViolet = Hex("#818CF8")
-	gCyan   = Hex("#22D3EE")
-	rRed    = Hex("#F87171")
-	rYellow = Hex("#FBBF24")
-	rGreen  = Hex("#34D399")
+	// brand gradient: cream → gold → caramel
+	gCream  = Hex("#F6F2EA")
+	gGold   = Hex("#E8C48A")
+	gAmber  = Hex("#D4A36A")
+	rRed    = Hex("#E2786A")
+	rYellow = Hex("#E3B35F")
+	rGreen  = Hex("#9FCF8F")
 )
 
 // Health maps 0 (bad) … 1 (good) to red → yellow → green.
@@ -83,8 +84,8 @@ func Gradient(s string, stops ...RGB) string {
 	return b.String()
 }
 
-// Brand renders "tested-cli" purple → cyan.
-func Brand(s string) string { return Gradient(s, gPurple, gViolet, gCyan) }
+// Brand renders "tested-cli" cream → gold → caramel.
+func Brand(s string) string { return Gradient(s, gCream, gGold, gAmber) }
 
 // Bar renders a score bar of w cells for frac ∈ [0,1]; filled cells follow the
 // red → yellow → green ramp by their position, so a short bar stays red.
@@ -106,7 +107,7 @@ func Bar(frac float64, w int) string {
 		b.WriteString(rend.NewStyle().Foreground(Health(t).Color()).Render("▰"))
 	}
 	if w-n > 0 {
-		b.WriteString(rend.NewStyle().Foreground(lipgloss.Color("#353A4D")).Render(strings.Repeat("▱", w-n)))
+		b.WriteString(rend.NewStyle().Foreground(lipgloss.Color("#3D362F")).Render(strings.Repeat("▱", w-n)))
 	}
 	return b.String()
 }
@@ -202,7 +203,7 @@ func SparkGradient(xs []float64, max int) string {
 	if !Color {
 		return plain
 	}
-	return Gradient(plain, gPurple, gCyan)
+	return Gradient(plain, gCream, gAmber)
 }
 
 // resample averages xs into n buckets.
@@ -268,7 +269,7 @@ func Chip(s string) string {
 	if !Color {
 		return s
 	}
-	return rend.NewStyle().Foreground(lipgloss.Color("#C4B5FD")).Background(lipgloss.Color("#2A2540")).Render(s)
+	return rend.NewStyle().Foreground(CAccent).Background(lipgloss.Color("#2C2722")).Render(s)
 }
 
 // big block letters for the final grade (5 rows, 5 cols)
@@ -318,5 +319,5 @@ func Pill(text string, bg lipgloss.Color) string {
 	if !Color {
 		return "[" + text + "]"
 	}
-	return rend.NewStyle().Bold(true).Foreground(lipgloss.Color("#0B0D14")).Background(bg).Render(" " + text + " ")
+	return rend.NewStyle().Bold(true).Foreground(CInk).Background(bg).Render(" " + text + " ")
 }
