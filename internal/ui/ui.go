@@ -1,46 +1,183 @@
-// Package ui renders the live status line and colors (falls back to plain text when not a TTY).
+// Package ui renders colors, boxes, bars and the live status line.
+//
+// Three output modes:
+//   - fancy + color: rounded boxes, gradients, truecolor (downsampled to 256/16 colors when needed);
+//   - fancy, no color (NO_COLOR, --color=never on a TTY): same layout, zero ANSI escapes;
+//   - plain (--plain, stdout is not a TTY): simple aligned tables, no escapes, pipe/markdown friendly.
 package ui
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"strings"
-	"sync"
-	"time"
-	"unicode/utf8"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
-// Color enables ANSI colors.
-var Color = true
+// Color enables ANSI styling. Fancy enables the boxed layout.
+var (
+	Color = true
+	Fancy = false
+)
 
-func wrap(code, s string) string {
+var rend = newRenderer(io.Discard, termenv.TrueColor)
+
+func newRenderer(w io.Writer, p termenv.Profile) *lipgloss.Renderer {
+	r := lipgloss.NewRenderer(w)
+	r.SetColorProfile(p)
+	r.SetHasDarkBackground(true)
+	return r
+}
+
+// Options decide the output mode.
+type Options struct {
+	ColorMode string // auto | always | never
+	Plain     bool
+	TTY       bool // the human-readable output is a terminal
+	Env       func(string) string
+}
+
+// Resolved is the decision taken by Setup.
+type Resolved struct {
+	Color   bool
+	Fancy   bool
+	Profile termenv.Profile
+}
+
+// Decide computes the mode without touching globals (unit-testable).
+func Decide(o Options) Resolved {
+	env := o.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	mode := strings.ToLower(o.ColorMode)
+	if mode == "" {
+		mode = "auto"
+	}
+	dumb := env("TERM") == "dumb"
+	res := Resolved{Profile: termenv.Ascii}
+	switch {
+	case mode == "always":
+		res.Color, res.Fancy = true, !o.Plain
+		res.Profile = termenv.TrueColor
+		if env("TESTED_COLOR_PROFILE") == "256" {
+			res.Profile = termenv.ANSI256
+		}
+		return res
+	case o.Plain || !o.TTY || dumb:
+		return res
+	}
+	res.Fancy = true
+	if mode == "never" || env("NO_COLOR") != "" {
+		return res
+	}
+	res.Color = true
+	ct := strings.ToLower(env("COLORTERM"))
+	term := env("TERM")
+	switch {
+	case ct == "truecolor" || ct == "24bit" || strings.Contains(term, "direct") ||
+		env("TERM_PROGRAM") == "iTerm.app" || env("TERM_PROGRAM") == "WezTerm" || env("TERM_PROGRAM") == "ghostty" ||
+		strings.Contains(term, "kitty") || strings.Contains(term, "ghostty") || env("WT_SESSION") != "":
+		res.Profile = termenv.TrueColor
+	case strings.Contains(term, "256"):
+		res.Profile = termenv.ANSI256
+	default:
+		res.Profile = termenv.ANSI256 // practically every terminal in use today
+	}
+	return res
+}
+
+// Setup applies a decision globally.
+func Setup(r Resolved) {
+	Color, Fancy = r.Color, r.Fancy
+	p := r.Profile
+	if !r.Color {
+		p = termenv.Ascii
+	}
+	rend = newRenderer(io.Discard, p)
+}
+
+// Style returns a new style bound to the active renderer.
+func Style() lipgloss.Style { return rend.NewStyle() }
+
+// palette
+var (
+	CText   = lipgloss.Color("#E6E8F0")
+	CKey    = lipgloss.Color("#8A90A6")
+	CDim    = lipgloss.Color("#5C6278")
+	CBorder = lipgloss.Color("#4A5068")
+	CGood   = lipgloss.Color("#34D399")
+	CWarn   = lipgloss.Color("#FBBF24")
+	CBad    = lipgloss.Color("#F87171")
+	CAccent = lipgloss.Color("#A78BFA")
+	CCyan   = lipgloss.Color("#22D3EE")
+)
+
+func fg(c lipgloss.Color, s string) string {
 	if !Color {
 		return s
 	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
+	return rend.NewStyle().Foreground(c).Render(s)
 }
 
-func Bold(s string) string   { return wrap("1", s) }
-func Dim(s string) string    { return wrap("2", s) }
-func Green(s string) string  { return wrap("32", s) }
-func Yellow(s string) string { return wrap("33", s) }
-func Red(s string) string    { return wrap("31", s) }
-func Cyan(s string) string   { return wrap("36", s) }
+func Bold(s string) string {
+	if !Color {
+		return s
+	}
+	return rend.NewStyle().Bold(true).Render(s)
+}
+
+// Dim is muted gray text.
+func Dim(s string) string    { return fg(CDim, s) }
+func Key(s string) string    { return fg(CKey, s) }
+func Text(s string) string   { return fg(CText, s) }
+func Green(s string) string  { return fg(CGood, s) }
+func Yellow(s string) string { return fg(CWarn, s) }
+func Red(s string) string    { return fg(CBad, s) }
+func Cyan(s string) string   { return fg(CCyan, s) }
+func Accent(s string) string { return fg(CAccent, s) }
+
+// Value is bold bright text (values next to muted keys).
+func Value(s string) string {
+	if !Color {
+		return s
+	}
+	return rend.NewStyle().Bold(true).Foreground(CText).Render(s)
+}
+
+// GradeHex is the color of a letter grade.
+func GradeHex(g string) lipgloss.Color {
+	switch {
+	case strings.HasPrefix(g, "A"):
+		return CGood
+	case g == "B":
+		return lipgloss.Color("#A3E635")
+	case g == "C":
+		return CWarn
+	case g == "D":
+		return lipgloss.Color("#FB923C")
+	case g == "F":
+		return CBad
+	}
+	return CDim
+}
 
 // GradeColor colors a letter grade.
 func GradeColor(g string) string {
-	switch {
-	case strings.HasPrefix(g, "A"):
-		return Green(g)
-	case g == "B":
-		return Cyan(g)
-	case g == "C":
-		return Yellow(g)
-	case g == "D", g == "F":
-		return Red(g)
+	if !Color {
+		return g
 	}
-	return Dim(g)
+	return rend.NewStyle().Bold(true).Foreground(GradeHex(g)).Render(g)
+}
+
+// GradeBadge renders a grade as a colored pill: " A " on a tinted background.
+func GradeBadge(g string) string {
+	if !Color {
+		return "[" + g + "]"
+	}
+	return rend.NewStyle().Bold(true).Foreground(lipgloss.Color("#0B0D14")).Background(GradeHex(g)).Render(" " + g + " ")
 }
 
 // IsTTY reports whether f is a character device.
@@ -52,166 +189,19 @@ func IsTTY(f *os.File) bool {
 	return st.Mode()&os.ModeCharDevice != 0
 }
 
-// Live is a single self-rewriting status line on a TTY, or phase log lines otherwise.
-type Live struct {
-	mu      sync.Mutex
-	w       io.Writer
-	tty     bool
-	quiet   bool
-	section string
-	msg     string
-	start   time.Time
-	stop    chan struct{}
-	done    chan struct{}
-	shown   bool
-}
+// VisibleLen is the printable cell width of s ignoring ANSI escapes.
+func VisibleLen(s string) int { return ansi.StringWidth(s) }
 
-var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
-// NewLive starts the status line. quiet suppresses all progress output.
-func NewLive(w io.Writer, tty, quiet bool) *Live {
-	l := &Live{w: w, tty: tty, quiet: quiet, start: time.Now(), stop: make(chan struct{}), done: make(chan struct{})}
-	if tty && !quiet {
-		go l.loop()
-	} else {
-		close(l.done)
-	}
-	return l
-}
-
-func (l *Live) loop() {
-	defer close(l.done)
-	tk := time.NewTicker(100 * time.Millisecond)
-	defer tk.Stop()
-	i := 0
-	for {
-		select {
-		case <-l.stop:
-			return
-		case <-tk.C:
-			l.mu.Lock()
-			if l.section != "" {
-				l.draw(frames[i%len(frames)])
-			}
-			l.mu.Unlock()
-			i++
-		}
-	}
-}
-
-func (l *Live) draw(frame string) {
-	el := time.Since(l.start).Round(time.Second)
-	line := fmt.Sprintf("%s %s %s %s", Cyan(frame), Bold(l.section), l.msg, Dim(el.String()))
-	line = Truncate(line, termWidth()-1)
-	fmt.Fprintf(l.w, "\r\x1b[2K%s", line)
-	l.shown = true
-}
-
-func (l *Live) clear() {
-	if l.tty && l.shown {
-		fmt.Fprint(l.w, "\r\x1b[2K")
-		l.shown = false
-	}
-}
-
-// Phase starts a new section/phase; printed as a line in plain mode.
-func (l *Live) Phase(section, msg string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.section, l.msg = section, msg
-	if l.quiet {
-		return
-	}
-	if !l.tty {
-		fmt.Fprintf(l.w, "[%s] %s\n", section, msg)
-	}
-}
-
-// Tick updates the status text (TTY only).
-func (l *Live) Tick(msg string) {
-	l.mu.Lock()
-	l.msg = msg
-	l.mu.Unlock()
-}
-
-// Print writes persistent output above the status line.
-func (l *Live) Print(w io.Writer, s string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.clear()
-	io.WriteString(w, s)
-}
-
-// Done stops the status line.
-func (l *Live) Done() {
-	select {
-	case <-l.stop:
-	default:
-		close(l.stop)
-	}
-	<-l.done
-	l.mu.Lock()
-	l.clear()
-	l.section = ""
-	l.mu.Unlock()
-}
-
-// Restore clears the line (used from signal handler).
-func (l *Live) Restore() {
-	if l.tty {
-		fmt.Fprint(l.w, "\r\x1b[2K\x1b[0m")
-	}
-}
-
-// VisibleLen is the printable width of s ignoring ANSI escapes.
-func VisibleLen(s string) int {
-	n := 0
-	in := false
-	for _, r := range s {
-		switch {
-		case r == '\x1b':
-			in = true
-		case in:
-			if r == 'm' {
-				in = false
-			}
-		default:
-			n++
-		}
-	}
-	return n
-}
-
-// Truncate cuts s to w visible runes keeping escapes balanced.
+// Truncate cuts s to w visible cells (with an ellipsis), keeping escapes balanced.
 func Truncate(s string, w int) string {
 	if w <= 0 || VisibleLen(s) <= w {
 		return s
 	}
-	var b strings.Builder
-	n := 0
-	in := false
-	for _, r := range s {
-		if r == '\x1b' {
-			in = true
-		}
-		if in {
-			b.WriteRune(r)
-			if r == 'm' {
-				in = false
-			}
-			continue
-		}
-		if n >= w-1 {
-			continue
-		}
-		b.WriteRune(r)
-		n++
+	out := ansi.Truncate(s, w, "…")
+	if Color && strings.Contains(out, "\x1b[") {
+		out += "\x1b[0m"
 	}
-	b.WriteString("…")
-	if Color {
-		b.WriteString("\x1b[0m")
-	}
-	return b.String()
+	return out
 }
 
 // Pad right-pads s to w visible columns.
@@ -230,4 +220,25 @@ func PadLeft(s string, w int) string {
 	return s
 }
 
-var _ = utf8.RuneLen
+// Strip removes ANSI escapes.
+func Strip(s string) string { return ansi.Strip(s) }
+
+// Width clamps a terminal width to the layout range: never wider than MaxWidth so
+// reports stay readable on wide monitors, and at most the terminal on narrow ones.
+const (
+	MaxWidth = 96
+	MinWidth = 40
+)
+
+func Width(term int) int {
+	if term <= 0 {
+		term = 100
+	}
+	if term > MaxWidth {
+		return MaxWidth
+	}
+	if term < MinWidth {
+		return MinWidth
+	}
+	return term
+}

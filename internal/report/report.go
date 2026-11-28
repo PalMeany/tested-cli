@@ -42,6 +42,7 @@ type Report struct {
 	IP            *ipcheck.Result    `json:"ip,omitempty"`
 	Long          *long.Result       `json:"long,omitempty"`
 	Verdict       []Badge            `json:"verdict"`
+	Overall       *Summary           `json:"overall,omitempty"`
 	Errors        []string           `json:"errors,omitempty"`
 }
 
@@ -305,6 +306,7 @@ func (r *Report) Grade() {
 		b.Summary = fmt.Sprintf("cpu cv %.1f%% · steal max %.1f%% · loss %.2f%% · %d spikes", r.Long.CPUCV, r.Long.StealMax, loss, spikes)
 		r.Verdict = append(r.Verdict, b)
 	}
+	r.summarize()
 }
 
 func kfmt(v float64) string {

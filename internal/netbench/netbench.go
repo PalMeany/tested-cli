@@ -195,7 +195,7 @@ func PingAll(ctx context.Context, ts []Target, n int, gap time.Duration) []Ping 
 		wg.Add(1)
 		go func(i int, t Target) {
 			defer wg.Done()
-			out[i] = PingTarget(ctx, t, n, gap, false)
+			out[i] = PingTarget(ctx, t, n, gap, true)
 		}(i, t)
 	}
 	wg.Wait()

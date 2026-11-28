@@ -16,3 +16,5 @@ func rates(ss []cpubench.Sample) []float64 {
 	}
 	return out
 }
+
+type pingT = netbench.Ping

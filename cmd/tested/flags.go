@@ -14,7 +14,8 @@ type options struct {
 	jsonOut  string // "" = off, "-" = stdout
 	mdOut    string
 	plain    bool
-	noColor  bool
+	color    string // auto, always, never
+	render   string // re-render a saved JSON report
 	version  bool
 	help     bool
 	dir      string
@@ -25,7 +26,7 @@ type options struct {
 var sections = []string{"cpu", "disk", "net", "ip"}
 
 func parseArgs(args []string) (*options, error) {
-	o := &options{profile: "quick", dpi: "auto", only: map[string]bool{}}
+	o := &options{profile: "quick", dpi: "auto", color: "auto", only: map[string]bool{}}
 	profileSet := ""
 	setProfile := func(p string) error {
 		if profileSet != "" && profileSet != p {
@@ -114,7 +115,25 @@ func parseArgs(args []string) (*options, error) {
 		case "plain":
 			o.plain = true
 		case "no-color", "nocolor":
-			o.noColor = true
+			o.color = "never"
+		case "color", "colour":
+			v := "always"
+			if hasVal {
+				v = strings.ToLower(val)
+			} else if i+1 < len(args) && contains([]string{"auto", "always", "never"}, strings.ToLower(args[i+1])) {
+				i++
+				v = strings.ToLower(args[i])
+			}
+			if !contains([]string{"auto", "always", "never"}, v) {
+				return nil, fmt.Errorf("--color: want auto, always or never (got %q)", v)
+			}
+			o.color = v
+		case "render":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			o.render = v
 		case "version", "V":
 			o.version = true
 		case "help", "h":
@@ -197,8 +216,10 @@ flags:
   --only LIST        run only these sections: cpu,disk,net,ip (system info is always shown)
   --json [FILE|-]    write the versioned JSON report (schema_version 1); "-" or nothing = stdout
   --md [FILE|-]      write a Markdown report
-  --plain            no live status line, plain progress lines
-  --no-color         disable colors (also NO_COLOR=1)
+  --plain            plain text: no boxes, colors or live status line (default when stdout is not a terminal)
+  --color WHEN       auto (default), always (force truecolor, e.g. for screenshots), never
+  --no-color         same as --color never (also NO_COLOR=1)
+  --render FILE      re-render a saved --json report in the terminal (combine with --md / --plain)
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
   --hide-ip          mask the public IP in all outputs

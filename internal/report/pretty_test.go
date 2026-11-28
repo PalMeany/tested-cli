@@ -1,0 +1,181 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/PalMeany/tested-cli/internal/cpubench"
+	"github.com/PalMeany/tested-cli/internal/disk"
+	"github.com/PalMeany/tested-cli/internal/ipcheck"
+	"github.com/PalMeany/tested-cli/internal/long"
+	"github.com/PalMeany/tested-cli/internal/netbench"
+	"github.com/PalMeany/tested-cli/internal/sysinfo"
+	"github.com/PalMeany/tested-cli/internal/ui"
+	"github.com/muesli/termenv"
+)
+
+func fixture() *Report {
+	r := &Report{SchemaVersion: 1, Tool: "tested", Version: "v0.2.0", Profile: "long", Seconds: 3720, Timings: map[string]float64{}}
+	r.System = &sysinfo.Info{Hostname: "vps-1", OS: "Debian GNU/Linux 12 (bookworm)", Kernel: "6.1.0-28-amd64", Arch: "amd64",
+		CPUModel: "AMD EPYC 7763 64-Core Processor With A Very Long Marketing Name", Cores: 4, Threads: 4, MaxMHz: 3500,
+		RAMBytes: 8 << 30, RAMAvailable: 6 << 30, DiskBytes: 80 << 30, DiskFree: 61 << 30, Virt: "KVM", VirtDetail: "QEMU Standard PC",
+		TCPCC: "bbr", Qdisc: "fq", IPv4: true, UptimeSec: 86400 * 3, LoadAvg: "0.10 0.05 0.01"}
+	r.CPU = &cpubench.Result{Threads: 4, ScoreSingle: 1080, ScoreMulti: 3900, Scaling: 90, StealMax: 4.2,
+		Single:    []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 1100}},
+		Multi:     []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 4000, StealPct: 4.2, CV: 3}},
+		Sustained: &cpubench.Sustained{Seconds: 75, DropPct: 14, Samples: []cpubench.Sample{{Rate: 10}, {Rate: 9}, {Rate: 8}}}}
+	r.Disk = &disk.Result{Dir: "/root", FS: "ext4", Mode: "O_DIRECT", Direct: true, FileBytes: 1 << 30,
+		SeqWrite: &disk.Phase{MBps: 900, IOPS: 900}, SeqRead: &disk.Phase{MBps: 1500, IOPS: 1500},
+		RandRead: &disk.Phase{IOPS: 60000, MBps: 240, LatP99: 900}, RandWrite: &disk.Phase{IOPS: 35000, MBps: 140, LatP99: 1200},
+		WriteCurve: []float64{1200, 1100, 600, 400, 380}, BurstMBps: 1150, SustMBps: 390}
+	r.Net = &netbench.Result{
+		Pings: []netbench.Ping{
+			{ID: "fra-x", City: "Frankfurt", CC: "DE", Recv: 10, Sent: 10, P50: 3.2, Jitter: 0.3, Samples: []float64{3, 3.1, 3.5, 3.2, 6, 3}},
+			{ID: "nyc-y", City: "New York", CC: "US", Recv: 9, Sent: 10, LossPct: 10, P50: 88, Jitter: 2, Samples: []float64{88, 90, 87, 120}},
+			{ID: "dead", City: "Nowhere", CC: "--", Sent: 10, LossPct: 100, Error: "dial tcp: i/o timeout"},
+		},
+		Speeds: []netbench.Speed{{ID: "fra-x", City: "Frankfurt", Dir: "download", Streams: 8, Mbps: 940, PeakMbps: 980, IdleRTT: 3, LoadedRTT: 40, BloatMs: 37},
+			{ID: "fra-x", City: "Frankfurt", Dir: "upload", Streams: 8, Mbps: 870}, {ID: "nyc-y", Dir: "download", Error: "HTTP 429"}},
+		BestDL: 940, BestUL: 870, BloatMs: 37, BloatGrade: "B",
+	}
+	r.IP = &ipcheck.Result{IPv4: "203.0.113.7", ASN: 64500, Org: "Example Hosting GmbH", Country: "DE", Hosting: true, Score: 71,
+		Mismatch: true, Countries: map[string]int{"DE": 5, "NL": 1}, Notes: []string{"geo databases disagree"},
+		Geo:      []ipcheck.Geo{{Source: "ipinfo.io", Country: "DE", City: "Frankfurt", ASN: 64500}, {Source: "maxmind", Country: "NL"}},
+		Services: []ipcheck.Service{{Name: "Google", Status: "ok", Region: "DE"}, {Name: "ChatGPT", Status: "blocked", Detail: "unsupported_country"}, {Name: "Netflix", Status: "ok", Region: "NL"}},
+		DNSBL:    &ipcheck.DNSBL{Checked: 23, Listed: []ipcheck.DNSBLHit{{Zone: "b.barracudacentral.org", Answer: "127.0.0.2", Major: true}}},
+		DPI:      &ipcheck.DPI{Reason: "flag", Verdict: "tcp16-freeze", Blocked: 1, Total: 2, Probes: []ipcheck.DPIProbe{{Name: "hetzner", Kind: "tcp16", Status: "blocked", Detail: "froze at 16 KB"}, {Name: "google", Kind: "sni", Status: "ok"}}}}
+	r.Long = &long.Result{Seconds: 3600, CPUCV: 3, StealMax: 1.2, CPU: []long.CPUSample{{Rate: 100}, {Rate: 98}, {Rate: 101}},
+		Targets:   []long.TargetSummary{{ID: "fra-x", City: "Frankfurt", P50: 3, P95: 4, P99: 9, LossPct: 0.1, Spikes: 2}},
+		Intervals: []long.Interval{{From: 0, To: 600, CPUAvg: 100, CPUMin: 97, StealMax: 1, Targets: []long.IntervalTarget{{ID: "fra-x", P50: 3, P95: 4}}}},
+		Events:    []long.Event{{T: 1200, Kind: "rtt_spike", Target: "fra-x", Detail: "48 ms"}},
+		Pings:     map[string][]long.PingPoint{"fra-x": {{RTT: 3}, {RTT: 4}, {RTT: -1}, {RTT: 9}}}}
+	r.Grade()
+	return r
+}
+
+func fancyAll(r *Report, w int) string {
+	host := &ipcheck.Geo{IP: "203.0.113.7", City: "Frankfurt", Country: "DE", ASN: 64500, Org: "Example Hosting GmbH"}
+	return Header(r.Version, r.Profile, "1h", w) + r.HostCard(host, w) + r.Pretty(w, "cpu", "disk", "net", "ip", "dpi", "long") + r.Final(w, []string{"JSON report  r.json"})
+}
+
+func TestPrettyWidths(t *testing.T) {
+	defer ui.Setup(ui.Resolved{})
+	for _, color := range []bool{false, true} {
+		ui.Setup(ui.Resolved{Color: color, Fancy: true, Profile: termenv.TrueColor})
+		for _, term := range []int{40, 60, 80, 96, 160, 250} {
+			w := ui.Width(term)
+			out := fancyAll(fixture(), w)
+			if w > 96 || (term >= 40 && term <= 96 && w != term) {
+				t.Fatalf("width %d for term %d", w, term)
+			}
+			for i, l := range strings.Split(out, "\n") {
+				n := ui.VisibleLen(l)
+				if n > w {
+					t.Errorf("color=%v term=%d line %d is %d cols: %q", color, term, i, n, ui.Strip(l))
+				}
+				s := ui.Strip(l)
+				if strings.HasPrefix(s, "│") || strings.HasPrefix(s, "╭") || strings.HasPrefix(s, "╰") {
+					if n != w {
+						t.Errorf("color=%v term=%d box line %d is %d cols, want %d: %q", color, term, i, n, w, s)
+					}
+				}
+			}
+			if !color && strings.Contains(out, "\x1b") {
+				t.Fatalf("no-color fancy output contains ANSI escapes (term %d)", term)
+			}
+		}
+	}
+}
+
+func TestPrettyContent(t *testing.T) {
+	defer ui.Setup(ui.Resolved{})
+	ui.Setup(ui.Resolved{Color: true, Fancy: true, Profile: termenv.TrueColor})
+	out := fancyAll(fixture(), 96)
+	if !strings.Contains(out, "\x1b[1;38;2;") {
+		t.Fatal("truecolor escapes missing")
+	}
+	plain := ui.Strip(out)
+	for _, want := range []string{
+		"tested-cli", "v0.2.0", "╭─ ▸ Host", "EPYC", "8.0 GiB", "80.0 GiB", "203.0.113.7", "Frankfurt, DE", "AS64500", "Debian", "KVM",
+		"◆ CPU", "▰", "▱", "✓", "⚠", "✗", "◷ Long run", "⊘ DPI", "tcp16-freeze",
+		"Frankfurt", "fra-x", "▁", "HTTP 429", "100%", "ChatGPT", "barracuda", "★ Verdict", "████", "JSON report  r.json",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("fancy output lacks %q", want)
+		}
+	}
+	// pros/cons in the final card
+	o := fixture().Overall
+	if o == nil || o.Grade == "" || len(o.Pros) == 0 || len(o.Cons) == 0 || len(o.Pros) > 3 || len(o.Cons) > 3 {
+		t.Fatalf("overall %+v", o)
+	}
+	for _, c := range o.Cons {
+		if !strings.Contains(plain, c) {
+			t.Errorf("con %q not in card", c)
+		}
+	}
+}
+
+func TestPlainModeHasNoEscapesOrBoxes(t *testing.T) {
+	ui.Setup(ui.Resolved{})
+	r := fixture()
+	var b bytes.Buffer
+	for _, tb := range r.Tables() {
+		tb.Text(&b)
+	}
+	r.WriteVerdict(&b)
+	r.WritePlainSummary(&b)
+	s := b.String()
+	if strings.ContainsAny(s, "\x1b╭╮╰╯▰") {
+		t.Fatal("plain output must stay escape- and box-free")
+	}
+	for _, want := range []string{"Verdict", "Overall " + r.Overall.Grade, "  + ", "  - ", "Frankfurt"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("plain output lacks %q", want)
+		}
+	}
+}
+
+func TestOverall(t *testing.T) {
+	g := func(gs ...string) string {
+		var bs []Badge
+		for _, x := range gs {
+			bs = append(bs, Badge{Grade: x})
+		}
+		return Overall(bs)
+	}
+	for want, in := range map[string][]string{"A": {"A", "A", "A+"}, "A+": {"A+", "A+"}, "B": {"A", "B", "B"}, "C": {"A", "A", "A", "F"}, "?": {"?"}, "D": {"D", "D", "C"}} {
+		if got := g(in...); got != want {
+			t.Errorf("%v: got %s want %s", in, got, want)
+		}
+	}
+}
+
+func TestJSONAndMarkdownKeepWorking(t *testing.T) {
+	ui.Setup(ui.Resolved{Color: true, Fancy: true, Profile: termenv.TrueColor}) // colors must never leak into files
+	defer ui.Setup(ui.Resolved{})
+	r := fixture()
+	var j bytes.Buffer
+	if err := r.WriteJSON(&j); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(j.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	ov, _ := m["overall"].(map[string]any)
+	if m["schema_version"].(float64) != 1 || ov == nil || ov["grade"] == "" {
+		t.Fatalf("json overall: %v", m["overall"])
+	}
+	if strings.Contains(j.String(), "\x1b") {
+		t.Fatal("ANSI in JSON")
+	}
+	var md bytes.Buffer
+	r.WriteMarkdown(&md)
+	s := md.String()
+	if strings.Contains(s, "\x1b") || !strings.Contains(s, "**Overall: ") || !strings.Contains(s, "| area | grade | summary |") {
+		t.Fatalf("markdown: %s", s[:200])
+	}
+}

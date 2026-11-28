@@ -29,6 +29,8 @@ type Info struct {
 	RAMBytes     uint64   `json:"ram_bytes"`
 	RAMAvailable uint64   `json:"ram_available_bytes,omitempty"`
 	SwapBytes    uint64   `json:"swap_bytes"`
+	DiskBytes    uint64   `json:"root_disk_bytes,omitempty"` // filesystem holding "/"
+	DiskFree     uint64   `json:"root_disk_free_bytes,omitempty"`
 	Virt         string   `json:"virtualization"`
 	VirtDetail   string   `json:"virtualization_detail,omitempty"`
 	TCPCC        string   `json:"tcp_congestion_control,omitempty"`
@@ -50,6 +52,7 @@ func Collect(ctx context.Context) *Info {
 	if in.Virt == "" {
 		in.Virt = "unknown"
 	}
+	in.DiskBytes, in.DiskFree = DiskUsage("/")
 	in.IPv4, in.IPv6 = probeIP(ctx)
 	return in
 }

@@ -617,6 +617,15 @@ func (r *Report) WriteMarkdown(w io.Writer) {
 		}
 		fmt.Fprintf(w, "| %s | **%s** | %s |\n", b.Area, b.Grade, strings.ReplaceAll(s, "|", "\\|"))
 	}
+	if o := r.Overall; o != nil {
+		fmt.Fprintf(w, "\n**Overall: %s** · %s\n\n", o.Grade, o.Verdict)
+		for _, p := range o.Pros {
+			fmt.Fprintf(w, "- ✓ %s\n", p)
+		}
+		for _, c := range o.Cons {
+			fmt.Fprintf(w, "- ✗ %s\n", c)
+		}
+	}
 	for _, t := range r.Tables() {
 		t.Markdown(w)
 	}

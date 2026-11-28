@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -41,16 +42,29 @@ func main() {
 	os.Exit(run(o))
 }
 
-func run(o *options) int {
-	// where does the human-readable report go?
-	human := io.Writer(os.Stdout)
-	humanTTY := ui.IsTTY(os.Stdout)
+// out describes where and how the human-readable report is written.
+type out struct {
+	w     io.Writer
+	width int
+}
+
+func setupOutput(o *options) (out, *ui.Live) {
+	human, hf := io.Writer(os.Stdout), os.Stdout
 	if o.jsonOut == "-" || o.mdOut == "-" {
-		human, humanTTY = os.Stderr, ui.IsTTY(os.Stderr)
+		human, hf = os.Stderr, os.Stderr
 	}
-	errTTY := ui.IsTTY(os.Stderr)
-	ui.Color = humanTTY && !o.noColor && !o.plain && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
-	live := ui.NewLive(os.Stderr, errTTY && !o.plain && os.Getenv("TERM") != "dumb", false)
+	ui.Setup(ui.Decide(ui.Options{ColorMode: o.color, Plain: o.plain, TTY: ui.IsTTY(hf)}))
+	errTTY := ui.IsTTY(os.Stderr) && !o.plain && os.Getenv("TERM") != "dumb"
+	live := ui.NewLive(os.Stderr, errTTY, false)
+	return out{w: human, width: ui.Width(ui.TermWidth(hf))}, live
+}
+
+func run(o *options) int {
+	if o.render != "" {
+		return renderSaved(o)
+	}
+	h, live := setupOutput(o)
+	human := h.w
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -74,6 +88,16 @@ func run(o *options) int {
 			r.Only = append(r.Only, s)
 		}
 	}
+	steps := []string{"system"}
+	for _, s := range sections {
+		if o.want(s) {
+			steps = append(steps, s)
+		}
+	}
+	if o.profile == "long" {
+		steps = append(steps, "long")
+	}
+	live.Steps(steps...)
 	full := o.profile != "quick"
 	timed := func(name string, f func()) {
 		if ctx.Err() != nil {
@@ -82,25 +106,57 @@ func run(o *options) int {
 		t := time.Now()
 		f()
 		r.Timings[name] = stats.Round(time.Since(t).Seconds(), 2)
+		live.Complete(name)
 	}
-	show := func(tables []report.Table) {
+	show := func(keys ...string) {
+		if ui.Fancy {
+			live.Print(human, r.Pretty(h.width, keys...))
+			return
+		}
 		var b strings.Builder
-		for _, t := range tables {
+		for _, t := range sectionTables(r, keys...) {
 			t.Text(&b)
 		}
 		live.Print(human, b.String())
 	}
-	header := fmt.Sprintf("%s %s · profile %s", ui.Bold("tested"), app.Version, o.profile)
+	extra := ""
 	if o.profile == "long" {
-		header += " · " + o.duration.String()
+		extra = o.duration.String()
 	}
-	live.Print(human, header+ui.Dim("  · "+app.Repo)+"\n")
+	if ui.Fancy {
+		live.Print(human, report.Header(app.Version, o.profile, extra, h.width))
+	} else {
+		header := fmt.Sprintf("%s %s · profile %s", ui.Bold("tested"), app.Version, o.profile)
+		if extra != "" {
+			header += " · " + extra
+		}
+		live.Print(human, header+ui.Dim("  · "+app.Repo)+"\n")
+	}
 
+	var quick *ipcheck.Geo
 	timed("system", func() {
 		live.Phase("system", "collecting host info")
+		done := make(chan struct{})
+		if ui.Fancy {
+			go func() {
+				defer close(done)
+				g := ipcheck.Quick(ctx)
+				if o.hideIP {
+					g.IP = ipcheck.MaskIP(g.IP)
+				}
+				quick = &g
+			}()
+		} else {
+			close(done)
+		}
 		r.System = sysinfo.Collect(ctx)
+		<-done
 	})
-	show(sectionTables(r, "System"))
+	if ui.Fancy {
+		live.Print(human, r.HostCard(quick, h.width))
+	} else {
+		show("system")
+	}
 
 	if o.want("cpu") {
 		timed("cpu", func() {
@@ -117,7 +173,8 @@ func run(o *options) int {
 			}
 			r.CPU = cpubench.RunSuite(ctx, co)
 		})
-		show(sectionTables(r, "CPU"))
+		r.Grade()
+		show("cpu")
 	}
 	if o.want("disk") {
 		timed("disk", func() {
@@ -129,13 +186,15 @@ func run(o *options) int {
 			}
 			r.Disk = disk.Run(ctx, do)
 		})
-		show(sectionTables(r, "Disk"))
+		r.Grade()
+		show("disk")
 	}
 	if o.want("net") {
 		timed("net", func() {
 			r.Net = netbench.Suite(ctx, netbench.SuiteOptions{Full: full, Progress: func(s string) { progress(live, "net", s) }})
 		})
-		show(sectionTables(r, "Network"))
+		r.Grade()
+		show("net")
 	}
 	if o.want("ip") {
 		timed("ip", func() {
@@ -144,7 +203,8 @@ func run(o *options) int {
 		if o.hideIP {
 			ipcheck.Mask(r.IP)
 		}
-		show(sectionTables(r, "IP", "DPI"))
+		r.Grade()
+		show("ip", "dpi")
 	}
 	if o.profile == "long" && ctx.Err() == nil {
 		timed("long", func() {
@@ -152,7 +212,8 @@ func run(o *options) int {
 			live.Phase("long", fmt.Sprintf("monitoring for %s (Ctrl-C to stop early)", o.duration))
 			r.Long = long.Run(ctx, long.Options{Duration: o.duration, Targets: targets, Progress: func(s string) { live.Tick(s) }})
 		})
-		show(sectionTables(r, "Long"))
+		r.Grade()
+		show("long")
 	}
 	live.Done()
 	r.Finished = time.Now().UTC()
@@ -161,31 +222,108 @@ func run(o *options) int {
 		r.Errors = append(r.Errors, "interrupted by user — partial results")
 	}
 	r.Grade()
+	code := writeReports(o, r, h)
+	if ctx.Err() != nil && code == 0 {
+		code = 130
+	}
+	return code
+}
+
+// writeReports prints the verdict (card or plain) and writes --json / --md.
+func writeReports(o *options, r *report.Report, h out) int {
+	var links []string
+	if o.jsonOut != "" && o.jsonOut != "-" {
+		links = append(links, "JSON report  "+o.jsonOut)
+	}
+	if o.mdOut != "" && o.mdOut != "-" {
+		links = append(links, "Markdown     "+o.mdOut)
+	}
 	var vb strings.Builder
-	r.WriteVerdict(&vb)
-	io.WriteString(human, vb.String())
+	if ui.Fancy {
+		if len(links) == 0 {
+			links = append(links, "save it: --json result.json · --md result.md · "+strings.TrimPrefix(app.Repo, "https://"))
+		}
+		vb.WriteString(r.Final(h.width, links))
+	} else {
+		r.WriteVerdict(&vb)
+		r.WritePlainSummary(&vb)
+	}
+	io.WriteString(h.w, vb.String())
 
 	code := 0
 	if o.jsonOut != "" {
 		if err := writeOut(o.jsonOut, r.WriteJSON); err != nil {
 			fmt.Fprintln(os.Stderr, "tested: json:", err)
 			code = 1
-		} else if o.jsonOut != "-" {
-			fmt.Fprintln(human, ui.Dim("JSON report → "+o.jsonOut))
+		} else if o.jsonOut != "-" && !ui.Fancy {
+			fmt.Fprintln(h.w, ui.Dim("JSON report → "+o.jsonOut))
 		}
 	}
 	if o.mdOut != "" {
 		if err := writeOut(o.mdOut, func(w io.Writer) error { r.WriteMarkdown(w); return nil }); err != nil {
 			fmt.Fprintln(os.Stderr, "tested: md:", err)
 			code = 1
-		} else if o.mdOut != "-" {
-			fmt.Fprintln(human, ui.Dim("Markdown report → "+o.mdOut))
+		} else if o.mdOut != "-" && !ui.Fancy {
+			fmt.Fprintln(h.w, ui.Dim("Markdown report → "+o.mdOut))
 		}
 	}
-	if ctx.Err() != nil && code == 0 {
-		code = 130
-	}
 	return code
+}
+
+// renderSaved re-renders a JSON report written earlier with --json.
+func renderSaved(o *options) int {
+	b, err := os.ReadFile(o.render)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tested:", err)
+		return 1
+	}
+	r := &report.Report{}
+	if err := json.Unmarshal(b, r); err != nil {
+		fmt.Fprintln(os.Stderr, "tested: --render:", err)
+		return 1
+	}
+	if o.jsonOut == "-" {
+		o.jsonOut = "" // nothing new to write; avoid echoing the same file
+	}
+	h, live := setupOutput(o)
+	live.Done()
+	r.Grade()
+	io.WriteString(h.w, renderAll(r, h.width))
+	return writeReports(o, r, h)
+}
+
+// renderAll is the full report body (header, host, sections) without the verdict.
+func renderAll(r *report.Report, width int) string {
+	var b strings.Builder
+	if ui.Fancy {
+		b.WriteString(report.Header(r.Version, r.Profile, "", width))
+		b.WriteString(r.HostCard(hostGeo(r), width))
+		b.WriteString(r.Pretty(width, "cpu", "disk", "net", "ip", "dpi", "long"))
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%s %s · profile %s%s\n", ui.Bold("tested"), r.Version, r.Profile, ui.Dim("  · "+app.Repo))
+	for _, t := range r.Tables() {
+		t.Text(&b)
+	}
+	return b.String()
+}
+
+// hostGeo rebuilds the host-card IP line from a saved IP section.
+func hostGeo(r *report.Report) *ipcheck.Geo {
+	if r.IP == nil {
+		return nil
+	}
+	g := &ipcheck.Geo{IP: r.IP.IPv4, Country: r.IP.Country, ASN: r.IP.ASN, Org: r.IP.Org}
+	for _, x := range r.IP.Geo {
+		if x.Error == "" && x.City != "" && (x.Country == r.IP.Country || r.IP.Country == "") {
+			g.City = x.City
+			break
+		}
+	}
+	if g.IP == "" {
+		g.IP = r.IP.IPv6
+	}
+	return g
 }
 
 // progress: messages with live counters update the status line; others start a phase.
@@ -197,7 +335,13 @@ func progress(l *ui.Live, section, s string) {
 	l.Phase(section, s)
 }
 
-func sectionTables(r *report.Report, prefixes ...string) []report.Table {
+var tablePrefix = map[string][]string{"system": {"System"}, "cpu": {"CPU"}, "disk": {"Disk"}, "net": {"Network"}, "ip": {"IP"}, "dpi": {"DPI"}, "long": {"Long"}}
+
+func sectionTables(r *report.Report, keys ...string) []report.Table {
+	var prefixes []string
+	for _, k := range keys {
+		prefixes = append(prefixes, tablePrefix[k]...)
+	}
 	var out []report.Table
 	for _, t := range r.Tables() {
 		for _, p := range prefixes {

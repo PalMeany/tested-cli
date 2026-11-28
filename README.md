@@ -21,7 +21,7 @@ curl -sL tested.netkitty.dev | sh -s -- --only net,ip --json result.json
 curl -sL full.tested.netkitty.dev | sh -s -- --md - > report.md
 curl -sL long.tested.netkitty.dev | sh -s -- --duration 30m
 curl -sL tested.netkitty.dev | sh -s -- --install        # keep it in /usr/local/bin (or ~/.local/bin)
-TESTED_VERSION=v0.1.0 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a release
+TESTED_VERSION=v0.2.0 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a release
 ```
 
 ## What is measured
@@ -82,8 +82,21 @@ yabs.sh, bench.sh, bench.tlab.pw / speed.tlab.pw and the bench.openode checker.
 
 ## Output
 
-- live compact status line on a TTY, plain progress lines otherwise (`--plain`, pipes);
-- tables per section and a one-line verdict per area with A–F badges:
+![tested-cli v0.1.0 vs v0.2.0](docs/before-after.png)
+
+On a terminal (v0.2.0+):
+
+- gradient header and a **host card** (CPU, RAM, disk, IP, geo, AS, OS/kernel, virtualization);
+- every section in a rounded box with the area grade in the top edge: muted keys, bold values,
+  score bars `▰▰▰▱▱` tinted red → yellow → green with ✓ / ⚠ / ✗, sparklines `▁▂▃▅▇`;
+- mirror table with country code, city, ping, RTT sparkline, jitter, loss, ↓/↑ Mbps;
+- a final **verdict card**: big A–F letter, area grades, top 3 pros and top 3 cons;
+- live spinner on stderr: stage, stage timer · total timer, `✓system ✓cpu ●disk ○net ○ip`;
+- truecolor (24-bit) when the terminal says so (`COLORTERM=truecolor`), 256 colors otherwise;
+  layout is capped at 96 columns and adapts down to 40.
+
+Plain mode — `--plain`, or automatically when stdout is not a terminal (pipes, files, CI) —
+prints simple aligned tables without any escape codes or box characters, plus:
 
 ```
 Verdict · tested v0.1.0 · quick · 25s
@@ -91,10 +104,17 @@ Verdict · tested v0.1.0 · quick · 25s
   Disk  B   44.2k/48.0k IOPS 4K · 10.09 GB/s
   Net   A   7.82 Gbps↓ 17.20 Gbps↑ · bloat +1 ms
   IP    C   60/100 · PL · hosting · 1 DNSBL · 13/13 services ok  — listed in 1 DNSBL (1 major); geo databases disagree
+
+Overall B · Good — solid server with minor caveats
+  + No CPU steal (max 0.3%) — no signs of oversell
+  - IP listed in 1 DNSBL: b.barracudacentral.org
 ```
 
+`NO_COLOR=1` / `--color never` on a terminal keeps the boxed layout with zero ANSI escapes;
+`--color always` forces truecolor even into a pipe (screenshots: `tested --render r.json --color always | freeze`).
+
 - `--json [file|-]` — versioned report (`"schema_version": 1`) with every raw metric,
-  per-section timings and verdicts, meant for a future web view and A/B comparison;
+  per-section timings, verdicts and `overall` (grade, pros, cons), meant for a future web view and A/B comparison;
 - `--md [file|-]` — the same tables in Markdown. With `-` the report goes to stdout and the
   live output to stderr.
 
@@ -107,7 +127,9 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 --duration 10m                 length of the --long phase (implies --long), default 2h
 --only cpu,disk,net,ip         run only these sections (system info is always collected)
 --json [FILE|-]  --md [FILE|-] reports
---plain  --no-color            output style (NO_COLOR is honoured)
+--plain                        plain tables, no boxes/colors/spinner (auto when stdout is not a TTY)
+--color auto|always|never      colors (NO_COLOR is honoured; --no-color = never)
+--render FILE                  re-render a saved --json report (add --md, --plain, --color)
 --dir PATH                     where to put the disk test file (default: current dir)
 --dpi | --no-dpi               force / skip DPI probes (default: auto for Russian IPs)
 --hide-ip                      mask the public IP in all outputs
@@ -116,12 +138,12 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 
 ## Build
 
-Go 1.24+, no cgo, no third-party modules.
+Go 1.24+, no cgo; the only dependency is [lipgloss](https://github.com/charmbracelet/lipgloss) for the terminal UI.
 
 ```sh
 make build        # ./tested for the host (macOS builds too, for development)
 make test vet     # go test ./... and vet for linux/amd64, linux/arm64
-make sums         # dist/tested-linux-{amd64,arm64} + dist/SHA256SUMS
+make sums         # dist/tested-{linux,darwin}-{amd64,arm64} + dist/SHA256SUMS
 make site         # site/run.sh, full.sh, long.sh from run.sh
 ```
 

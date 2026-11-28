@@ -26,7 +26,17 @@ func TestParseArgs(t *testing.T) {
 	if err != nil || o.jsonOut != "-" || !o.plain {
 		t.Fatalf("%+v %v", o, err)
 	}
-	for _, bad := range [][]string{{"--full", "--long"}, {"--only", "gpu"}, {"--json", "--md"}, {"--quick", "--duration", "5m"}, {"--wat"}, {"--duration", "1s"}} {
+	for in, want := range map[string]string{"--color": "always", "--color=never": "never", "--no-color": "never", "--plain": "auto"} {
+		o, err = parseArgs([]string{in})
+		if err != nil || o.color != want {
+			t.Errorf("%s: %+v %v", in, o, err)
+		}
+	}
+	o, err = parseArgs([]string{"--color", "always", "--render", "r.json"})
+	if err != nil || o.color != "always" || o.render != "r.json" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	for _, bad := range [][]string{{"--color=rainbow"}, {"--render"}, {"--full", "--long"}, {"--only", "gpu"}, {"--json", "--md"}, {"--quick", "--duration", "5m"}, {"--wat"}, {"--duration", "1s"}} {
 		if _, err := parseArgs(bad); err == nil {
 			t.Errorf("%v: expected error", bad)
 		}

@@ -4,10 +4,41 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/muesli/termenv"
 )
 
+func env(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+
+func TestDecide(t *testing.T) {
+	cases := []struct {
+		name         string
+		o            Options
+		color, fancy bool
+		prof         termenv.Profile
+	}{
+		{"pipe", Options{TTY: false, Env: env(nil)}, false, false, termenv.Ascii},
+		{"plain flag", Options{TTY: true, Plain: true, Env: env(nil)}, false, false, termenv.Ascii},
+		{"no_color tty", Options{TTY: true, Env: env(map[string]string{"NO_COLOR": "1"})}, false, true, termenv.Ascii},
+		{"never", Options{TTY: true, ColorMode: "never", Env: env(nil)}, false, true, termenv.Ascii},
+		{"dumb", Options{TTY: true, Env: env(map[string]string{"TERM": "dumb"})}, false, false, termenv.Ascii},
+		{"truecolor", Options{TTY: true, Env: env(map[string]string{"COLORTERM": "truecolor"})}, true, true, termenv.TrueColor},
+		{"256", Options{TTY: true, Env: env(map[string]string{"TERM": "xterm-256color"})}, true, true, termenv.ANSI256},
+		{"always pipe", Options{TTY: false, ColorMode: "always", Env: env(map[string]string{"NO_COLOR": "1"})}, true, true, termenv.TrueColor},
+		{"always plain", Options{TTY: false, ColorMode: "always", Plain: true, Env: env(nil)}, true, false, termenv.TrueColor},
+	}
+	for _, c := range cases {
+		r := Decide(c.o)
+		if r.Color != c.color || r.Fancy != c.fancy || r.Profile != c.prof {
+			t.Errorf("%s: got %+v", c.name, r)
+		}
+	}
+}
+
 func TestTruncatePad(t *testing.T) {
-	Color = true
+	Setup(Resolved{Color: true, Fancy: true, Profile: termenv.TrueColor})
+	defer Setup(Resolved{})
 	s := Green("hello") + " world"
 	if VisibleLen(s) != 11 {
 		t.Fatal(VisibleLen(s))
@@ -21,6 +52,72 @@ func TestTruncatePad(t *testing.T) {
 	}
 }
 
+func TestWidgetsPlainAndColor(t *testing.T) {
+	Setup(Resolved{})
+	if b := Bar(0.5, 10); b != "▰▰▰▰▰▱▱▱▱▱" {
+		t.Fatalf("plain bar %q", b)
+	}
+	if s := Spark([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 0, false); s != "▁▂▃▄▅▆▇█" {
+		t.Fatalf("spark %q", s)
+	}
+	if Gradient("abc", gPurple, gCyan) != "abc" || GradeBadge("A") != "[A]" {
+		t.Fatal("no-color widgets must be plain")
+	}
+	Setup(Resolved{Color: true, Fancy: true, Profile: termenv.TrueColor})
+	defer Setup(Resolved{})
+	b := Bar(1, 10)
+	if !strings.Contains(b, "38;2;") || Strip(b) != "▰▰▰▰▰▰▰▰▰▰" {
+		t.Fatalf("truecolor bar %q", b)
+	}
+	// first cell red, last green
+	if !strings.Contains(b, "38;2;248;113;113") || !strings.Contains(b, "38;2;52;211;153") {
+		t.Fatalf("bar ramp %q", b)
+	}
+	if g := Brand("tested-cli"); strings.Count(g, "38;2;") != 10 || Strip(g) != "tested-cli" {
+		t.Fatalf("brand %q", g)
+	}
+	Setup(Resolved{Color: true, Fancy: true, Profile: termenv.ANSI256})
+	if b := Bar(1, 4); strings.Contains(b, "38;2;") || !strings.Contains(b, "38;5;") {
+		t.Fatalf("256 bar %q", b)
+	}
+}
+
+func TestBox(t *testing.T) {
+	for _, color := range []bool{false, true} {
+		Setup(Resolved{Color: color, Fancy: true, Profile: termenv.TrueColor})
+		for _, w := range []int{40, 80, 96} {
+			box := Box(Bold("Title")+" · something long enough to be cut at narrow widths", GradeBadge("A+"),
+				[]string{"short", strings.Repeat("x", 200), Green("✓") + " ok"}, w)
+			lines := strings.Split(strings.TrimRight(box, "\n"), "\n")
+			if len(lines) != 5 {
+				t.Fatalf("lines %d", len(lines))
+			}
+			for _, l := range lines {
+				if VisibleLen(l) != w {
+					t.Errorf("color=%v w=%d: line width %d: %q", color, w, VisibleLen(l), Strip(l))
+				}
+			}
+			if !strings.HasPrefix(Strip(lines[0]), "╭─") || !strings.HasPrefix(Strip(lines[4]), "╰") {
+				t.Errorf("rounded border missing: %q", Strip(lines[0]))
+			}
+			if !color && strings.Contains(box, "\x1b") {
+				t.Error("escape in no-color box")
+			}
+		}
+	}
+	Setup(Resolved{})
+}
+
+func TestBigGrade(t *testing.T) {
+	Setup(Resolved{})
+	for _, g := range []string{"A+", "A", "B", "C", "D", "F", "?"} {
+		rows := BigGrade(g)
+		if len(rows) != 5 || strings.TrimSpace(strings.Join(rows, "")) == "" {
+			t.Fatalf("%s: %q", g, rows)
+		}
+	}
+}
+
 func TestLivePlain(t *testing.T) {
 	var b bytes.Buffer
 	l := NewLive(&b, false, false)
@@ -29,5 +126,23 @@ func TestLivePlain(t *testing.T) {
 	l.Done()
 	if b.String() != "[cpu] single\n" {
 		t.Fatalf("%q", b.String())
+	}
+}
+
+func TestLiveLine(t *testing.T) {
+	Setup(Resolved{})
+	l := &Live{tty: true, start: time.Now().Add(-75 * time.Second), done: map[string]bool{}}
+	l.Steps("system", "cpu", "disk", "net", "ip")
+	l.Phase("system", "x")
+	l.Phase("cpu", "4K random")
+	l.secStart = time.Now().Add(-5 * time.Second)
+	line := l.Line(3, 120)
+	for _, want := range []string{"CPU", "4K random", "00:05", "01:15", "✓system", "●cpu", "○disk"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("line lacks %q: %q", want, line)
+		}
+	}
+	if n := VisibleLen(l.Line(3, 30)); n > 30 {
+		t.Errorf("narrow line %d cols", n)
 	}
 }

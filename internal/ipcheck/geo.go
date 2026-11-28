@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // geoSource queries one geolocation database for ip ("" = the caller's own address).
@@ -268,4 +269,15 @@ func nz(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// Quick is a fast single-source lookup of the public IP, used for the host card
+// at the top of the report (the full multi-database check runs later).
+func Quick(ctx context.Context) Geo {
+	c, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if g := geoIPInfo(c, ""); g.Error == "" && g.IP != "" {
+		return g
+	}
+	return geoIPWho(c, "")
 }
