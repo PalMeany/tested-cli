@@ -77,8 +77,14 @@ func TestWidgetsPlainAndColor(t *testing.T) {
 		t.Fatalf("brand %q", g)
 	}
 	Setup(Resolved{Color: true, Fancy: true, Profile: termenv.ANSI256})
-	if b := Bar(1, 4); strings.Contains(b, "38;2;") || !strings.Contains(b, "38;5;") {
-		t.Fatalf("256 bar %q", b)
+	if b := Bar(0.5, 4); strings.Contains(b, "38;2;") || !strings.Contains(b, "38;5;240") || strings.Contains(b, "38;5;232") {
+		t.Fatalf("256 bar empty cell should be 240, not black 232: %q", b)
+	}
+	if v := Value("AMD Ryzen"); !strings.Contains(v, "38;5;254") || strings.Contains(v, "38;5;224") {
+		t.Fatalf("256 value should be warm neutral 254, not pink 224: %q", v)
+	}
+	if br := Brand("tested-cli"); strings.Contains(br, "38;5;224") || strings.Contains(br, "38;5;223") || !strings.Contains(br, "38;5;222") {
+		t.Fatalf("256 brand should avoid pink 223/224: %q", br)
 	}
 }
 

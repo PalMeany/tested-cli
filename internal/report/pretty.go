@@ -27,7 +27,7 @@ func Header(version, profile, extra string, w int) string {
 	if gap := w - ui.VisibleLen(line) - ui.VisibleLen(repo) - 2; gap >= 2 {
 		line += strings.Repeat(" ", gap) + repo
 	}
-	rule := ui.Gradient(strings.Repeat("━", w), ui.Hex("#F6F2EA"), ui.Hex("#E8C48A"), ui.Hex("#D4A36A"))
+	rule := ui.Brand(strings.Repeat("━", w))
 	if !ui.Color {
 		rule = ui.Dim(strings.Repeat("━", w))
 	}

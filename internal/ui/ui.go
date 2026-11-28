@@ -102,23 +102,26 @@ func Setup(r Resolved) {
 // Style returns a new style bound to the active renderer.
 func Style() lipgloss.Style { return rend.NewStyle() }
 
-// palette
+// palette (explicit ANSI256 stops prevent termenv's CIELAB fallback from mapping
+// warm cream #EFE9DF to pink #ffd7d7 or dark warm grays #3D362F to black #080808)
 var (
 	// warm palette of tested.netkitty.dev
-	CText   = lipgloss.Color("#EFE9DF") // --fg
-	CCream  = lipgloss.Color("#F6F2EA") // --cream
-	CKey    = lipgloss.Color("#9A9186") // --mut
-	CDim    = lipgloss.Color("#6D655C") // --dim
-	CBorder = lipgloss.Color("#524940") // --line, lifted for contrast on dark terminals
-	CGood   = lipgloss.Color("#9FCF8F") // --ok
-	CWarn   = lipgloss.Color("#E3B35F") // --warn
-	CBad    = lipgloss.Color("#E2786A") // --bad
-	CAccent = lipgloss.Color("#E8C48A") // --acc
-	CCyan   = lipgloss.Color("#D9B68C") // links / highlights (warm, softer than the accent)
-	CInk    = lipgloss.Color("#141210") // --bg: text on colored pills
+	CText   lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#EFE9DF", ANSI256: "254", ANSI: "7"}  // --fg
+	CCream  lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#F6F2EA", ANSI256: "255", ANSI: "15"} // --cream
+	CKey    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#9A9186", ANSI256: "246", ANSI: "8"}  // --mut
+	CDim    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#6D655C", ANSI256: "242", ANSI: "8"}  // --dim
+	CBorder lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#524940", ANSI256: "240", ANSI: "8"}  // --line, lifted for contrast on dark terminals
+	CEmpty  lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#5C544B", ANSI256: "240", ANSI: "8"}  // unfilled bar cells (visible on dark themes)
+	CChipBg lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#2C2722", ANSI256: "236", ANSI: "0"}  // chip background
+	CGood   lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#9FCF8F", ANSI256: "150", ANSI: "2"}  // --ok
+	CWarn   lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#E3B35F", ANSI256: "179", ANSI: "3"}  // --warn
+	CBad    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#E2786A", ANSI256: "173", ANSI: "1"}  // --bad
+	CAccent lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#E8C48A", ANSI256: "222", ANSI: "3"}  // --acc
+	CCyan   lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#D9B68C", ANSI256: "180", ANSI: "3"}  // links / highlights (warm, softer than the accent)
+	CInk    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#141210", ANSI256: "233", ANSI: "0"}  // --bg: text on colored pills
 )
 
-func fg(c lipgloss.Color, s string) string {
+func fg(c lipgloss.TerminalColor, s string) string {
 	if !Color {
 		return s
 	}
@@ -154,17 +157,17 @@ func Value(s string) string {
 func GradeHex(g string) lipgloss.Color {
 	switch {
 	case strings.HasPrefix(g, "A"):
-		return CGood
+		return lipgloss.Color("#9FCF8F")
 	case g == "B":
 		return lipgloss.Color("#C4D680")
 	case g == "C":
-		return CWarn
+		return lipgloss.Color("#E3B35F")
 	case g == "D":
 		return lipgloss.Color("#E39660")
 	case g == "F":
-		return CBad
+		return lipgloss.Color("#E2786A")
 	}
-	return CDim
+	return lipgloss.Color("#6D655C")
 }
 
 // GradeColor colors a letter grade.

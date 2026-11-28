@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // RGB is a 24-bit color.
@@ -84,8 +85,33 @@ func Gradient(s string, stops ...RGB) string {
 	return b.String()
 }
 
-// Brand renders "tested-cli" cream → gold → caramel.
-func Brand(s string) string { return Gradient(s, gCream, gGold, gAmber) }
+// cream → ivory → gold → caramel stops in ANSI256 (avoids pink #ffd7d7 / #ffd7af).
+var brandANSI256 = []lipgloss.Color{"255", "230", "222", "180", "179"}
+
+// Brand renders "tested-cli" (and the header rule) cream → gold → caramel.
+func Brand(s string) string {
+	if !Color {
+		return s
+	}
+	if rend.ColorProfile() != termenv.TrueColor {
+		rs := []rune(s)
+		n := len(rs)
+		var b strings.Builder
+		for i, r := range rs {
+			if r == ' ' {
+				b.WriteRune(r)
+				continue
+			}
+			idx := 0
+			if n > 1 {
+				idx = i * (len(brandANSI256) - 1) / (n - 1)
+			}
+			b.WriteString(rend.NewStyle().Bold(true).Foreground(brandANSI256[idx]).Render(string(r)))
+		}
+		return b.String()
+	}
+	return Gradient(s, gCream, gGold, gAmber)
+}
 
 // Bar renders a score bar of w cells for frac ∈ [0,1]; filled cells follow the
 // red → yellow → green ramp by their position, so a short bar stays red.
@@ -107,7 +133,7 @@ func Bar(frac float64, w int) string {
 		b.WriteString(rend.NewStyle().Foreground(Health(t).Color()).Render("▰"))
 	}
 	if w-n > 0 {
-		b.WriteString(rend.NewStyle().Foreground(lipgloss.Color("#3D362F")).Render(strings.Repeat("▱", w-n)))
+		b.WriteString(rend.NewStyle().Foreground(CEmpty).Render(strings.Repeat("▱", w-n)))
 	}
 	return b.String()
 }
@@ -191,7 +217,7 @@ func Spark(xs []float64, max int, lowIsGood bool) string {
 	return b.String()
 }
 
-// SparkGradient is a sparkline colored purple → cyan along time.
+// SparkGradient is a sparkline colored cream → gold → caramel along time.
 func SparkGradient(xs []float64, max int) string {
 	if len(xs) == 0 {
 		return ""
@@ -203,7 +229,7 @@ func SparkGradient(xs []float64, max int) string {
 	if !Color {
 		return plain
 	}
-	return Gradient(plain, gCream, gAmber)
+	return Brand(plain)
 }
 
 // resample averages xs into n buckets.
@@ -269,7 +295,7 @@ func Chip(s string) string {
 	if !Color {
 		return s
 	}
-	return rend.NewStyle().Foreground(CAccent).Background(lipgloss.Color("#2C2722")).Render(s)
+	return rend.NewStyle().Foreground(CAccent).Background(CChipBg).Render(s)
 }
 
 // big block letters for the final grade (5 rows, 5 cols)
@@ -315,7 +341,7 @@ func BigGrade(g string) []string {
 }
 
 // Pill is bold dark text on a colored background ("[text]" without color).
-func Pill(text string, bg lipgloss.Color) string {
+func Pill(text string, bg lipgloss.TerminalColor) string {
 	if !Color {
 		return "[" + text + "]"
 	}
