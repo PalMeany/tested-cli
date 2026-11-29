@@ -328,13 +328,17 @@ func BigGrade(g string) []string {
 		}
 	}
 	base := Hex(string(GradeHex(g)))
-	light := lerp(base, RGB{255, 255, 255}, 0.35)
-	dark := lerp(base, RGB{0, 0, 0}, 0.25)
+	top := lerp(base, RGB{255, 255, 255}, 0.35)
+	bot := lerp(base, RGB{0, 0, 0}, 0.25)
+	if Light {
+		top = lerp(base, RGB{0, 0, 0}, 0.25)
+		bot = lerp(base, RGB{255, 255, 255}, 0.12)
+	}
 	if !Color {
 		return rows
 	}
 	for i, r := range rows {
-		c := Ramp(float64(i)/4, light, base, dark)
+		c := Ramp(float64(i)/4, top, base, bot)
 		rows[i] = rend.NewStyle().Bold(true).Foreground(c.Color()).Render(r)
 	}
 	return rows

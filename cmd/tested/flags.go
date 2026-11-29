@@ -15,6 +15,7 @@ type options struct {
 	mdOut    string
 	plain    bool
 	color    string // auto, always, never
+	theme    string // auto, dark, light
 	render   string // re-render a saved JSON report
 	version  bool
 	help     bool
@@ -27,7 +28,7 @@ type options struct {
 var sections = []string{"cpu", "disk", "net", "ip"}
 
 func parseArgs(args []string) (*options, error) {
-	o := &options{profile: "quick", dpi: "auto", color: "auto", only: map[string]bool{}}
+	o := &options{profile: "quick", dpi: "auto", color: "auto", theme: "auto", only: map[string]bool{}}
 	profileSet := ""
 	setProfile := func(p string) error {
 		if profileSet != "" && profileSet != p {
@@ -129,6 +130,16 @@ func parseArgs(args []string) (*options, error) {
 				return nil, fmt.Errorf("--color: want auto, always or never (got %q)", v)
 			}
 			o.color = v
+		case "theme":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			v = strings.ToLower(strings.TrimSpace(v))
+			if !contains([]string{"auto", "dark", "light"}, v) {
+				return nil, fmt.Errorf("--theme: want auto, dark or light (got %q)", v)
+			}
+			o.theme = v
 		case "render":
 			v, err := need()
 			if err != nil {
@@ -222,6 +233,7 @@ flags:
   --plain            plain text: no boxes, colors or live status line (default when stdout is not a terminal)
   --color WHEN       auto (default), always (force truecolor, e.g. for screenshots), never
   --no-color         same as --color never (also NO_COLOR=1)
+  --theme MODE       auto (default, detects light/dark terminal), dark, light (also TESTED_THEME)
   --render FILE      re-render a saved --json report in the terminal (combine with --md / --plain)
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)

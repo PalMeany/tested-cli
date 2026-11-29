@@ -53,7 +53,12 @@ func setupOutput(o *options) (out, *ui.Live) {
 	if o.jsonOut == "-" || o.mdOut == "-" {
 		human, hf = os.Stderr, os.Stderr
 	}
-	ui.Setup(ui.Decide(ui.Options{ColorMode: o.color, Plain: o.plain, TTY: ui.IsTTY(hf)}))
+	tty := ui.IsTTY(hf)
+	light := false
+	if o.theme == "auto" {
+		light = ui.DetectLight(tty)
+	}
+	ui.Setup(ui.Decide(ui.Options{ColorMode: o.color, Theme: o.theme, Plain: o.plain, TTY: tty, Light: light}))
 	errTTY := ui.IsTTY(os.Stderr) && !o.plain && os.Getenv("TERM") != "dumb"
 	live := ui.NewLive(os.Stderr, errTTY, false)
 	return out{w: human, width: ui.Width(ui.TermWidth(hf))}, live

@@ -80,11 +80,52 @@ func TestWidgetsPlainAndColor(t *testing.T) {
 	if b := Bar(0.5, 4); strings.Contains(b, "38;2;") || !strings.Contains(b, "38;5;240") || strings.Contains(b, "38;5;232") {
 		t.Fatalf("256 bar empty cell should be 240, not black 232: %q", b)
 	}
-	if v := Value("AMD Ryzen"); !strings.Contains(v, "38;5;254") || strings.Contains(v, "38;5;224") {
-		t.Fatalf("256 value should be warm neutral 254, not pink 224: %q", v)
+	if v := Value("AMD Ryzen"); !strings.Contains(v, "\x1b[1m") || strings.Contains(v, "38;5;") || strings.Contains(v, "38;2;") {
+		t.Fatalf("value should use bold terminal default foreground (no hardcoded fg): %q", v)
+	}
+	if tx := Text("hello"); tx != "hello" {
+		t.Fatalf("text should use terminal default foreground: %q", tx)
 	}
 	if br := Brand("tested-cli"); strings.Contains(br, "38;5;224") || strings.Contains(br, "38;5;223") || !strings.Contains(br, "38;5;222") {
 		t.Fatalf("256 brand should avoid pink 223/224: %q", br)
+	}
+}
+
+func TestLightTheme(t *testing.T) {
+	// Decide honors Light, TESTED_THEME, and explicit --theme override.
+	if r := Decide(Options{TTY: true, Light: true, Env: env(nil)}); !r.Light {
+		t.Fatalf("expected auto light: %+v", r)
+	}
+	if r := Decide(Options{TTY: true, Light: false, Env: env(map[string]string{"TESTED_THEME": "light"})}); !r.Light {
+		t.Fatalf("expected env light: %+v", r)
+	}
+	if r := Decide(Options{TTY: true, Light: true, Theme: "dark", Env: env(map[string]string{"TESTED_THEME": "light"})}); r.Light {
+		t.Fatalf("expected flag dark to override env/auto: %+v", r)
+	}
+	if r := Decide(Options{TTY: true, Light: false, Theme: "light", Env: env(map[string]string{"TESTED_THEME": "dark"})}); !r.Light {
+		t.Fatalf("expected flag light to override env: %+v", r)
+	}
+
+	// COLORFGBG parser
+	if !lightFromColorFGBG("0;15") || !lightFromColorFGBG("0;7") || lightFromColorFGBG("15;0") || lightFromColorFGBG("") {
+		t.Fatal("lightFromColorFGBG mismatch")
+	}
+
+	// Light palette uses dark high-contrast stops, not dark-theme cream.
+	Setup(Resolved{Color: true, Fancy: true, Light: true, Profile: termenv.TrueColor})
+	defer Setup(Resolved{})
+	if br := Brand("tested-cli"); strings.Contains(br, "246;242;234") || !strings.Contains(br, "58;43;29") {
+		t.Fatalf("light brand should start dark espresso, not cream: %q", br)
+	}
+	if string(GradeHex("A")) != "#2D7A3E" {
+		t.Fatalf("light grade A hex: %q", GradeHex("A"))
+	}
+	if b := Bar(0.5, 4); !strings.Contains(b, "38;2;200;192;182") {
+		t.Fatalf("light bar empty cell mismatch: %q", b)
+	}
+	Setup(Resolved{Color: true, Fancy: true, Light: true, Profile: termenv.ANSI256})
+	if br := Brand("tested-cli"); strings.Contains(br, "38;5;255") || !strings.Contains(br, "38;5;236") {
+		t.Fatalf("light 256 brand should not use white 255: %q", br)
 	}
 }
 
