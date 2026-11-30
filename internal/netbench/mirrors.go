@@ -9,8 +9,8 @@ package netbench
 // test: Leaseweb (IPv6-only now), most RU ISP Ookla nodes (refuse foreign clients),
 // Hivelocity FRA (HTTP 500), MTS Moscow (HTTP 400 on the HTTP API).
 //
-// Loc groups alternatives in the same city: --full tests the first reachable mirror
-// of every Loc; quick picks the nearest one plus one in the other macro-region.
+// Loc groups alternatives in the same city: --full tests every reachable mirror;
+// quick picks the nearest one plus one in the other macro-region.
 var Mirrors = []Target{
 	// Russia
 	ookla("msk-procloud", "MSK", "Moscow", "RU", "RU", "speedtest.procloud.ru"),

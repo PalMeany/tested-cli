@@ -95,24 +95,15 @@ func Suite(ctx context.Context, o SuiteOptions) *Result {
 func PickSpeedTargets(sorted []Target, idle map[string]float64, full bool) (dl, ul []Target) {
 	reach := func(t Target) bool { _, ok := idle[t.ID]; return ok }
 	if full {
-		// one mirror per location (the nearest reachable alternative), both directions
-		seenDL, seenUL := map[string]bool{}, map[string]bool{}
-		key := func(t Target) string {
-			if t.Loc != "" {
-				return t.Loc
-			}
-			return t.ID
-		}
+		// every reachable mirror, both directions
 		for _, t := range sorted {
 			if !reach(t) {
 				continue
 			}
-			if t.DL != "" && !seenDL[key(t)] {
-				seenDL[key(t)] = true
+			if t.DL != "" {
 				dl = append(dl, t)
 			}
-			if t.UL != "" && !seenUL[key(t)] {
-				seenUL[key(t)] = true
+			if t.UL != "" {
 				ul = append(ul, t)
 			}
 		}

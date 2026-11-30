@@ -38,7 +38,7 @@ func TestPickSpeedTargets(t *testing.T) {
 	}
 	idle := map[string]float64{"waw1": 3, "waw2": 4, "msk": 50, "cf": 2}
 	dl, ul := PickSpeedTargets(ts, idle, true)
-	if len(dl) != 3 || len(ul) != 2 {
+	if len(dl) != 4 || len(ul) != 3 {
 		t.Fatalf("full dl=%v ul=%v", dl, ul)
 	}
 	dl, ul = PickSpeedTargets(ts, idle, false)
