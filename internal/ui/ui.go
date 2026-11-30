@@ -126,8 +126,8 @@ func Style() lipgloss.Style { return rend.NewStyle() }
 var (
 	CText   lipgloss.TerminalColor = lipgloss.NoColor{}
 	CCream  lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#F6F2EA", ANSI256: "255", ANSI: "15"}
-	CKey    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#9A9186", ANSI256: "246", ANSI: "8"}
-	CDim    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#6D655C", ANSI256: "242", ANSI: "8"}
+	CKey    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#B8AFA4", ANSI256: "249", ANSI: "7"}
+	CDim    lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#948B80", ANSI256: "246", ANSI: "8"}
 	CBorder lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#524940", ANSI256: "240", ANSI: "8"}
 	CEmpty  lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#5C544B", ANSI256: "240", ANSI: "8"}
 	CChipBg lipgloss.TerminalColor = lipgloss.CompleteColor{TrueColor: "#2C2722", ANSI256: "236", ANSI: "0"}
@@ -164,8 +164,8 @@ func applyPalette(light bool) {
 		return
 	}
 	CCream = lipgloss.CompleteColor{TrueColor: "#F6F2EA", ANSI256: "255", ANSI: "15"}
-	CKey = lipgloss.CompleteColor{TrueColor: "#9A9186", ANSI256: "246", ANSI: "8"}
-	CDim = lipgloss.CompleteColor{TrueColor: "#6D655C", ANSI256: "242", ANSI: "8"}
+	CKey = lipgloss.CompleteColor{TrueColor: "#B8AFA4", ANSI256: "249", ANSI: "7"}
+	CDim = lipgloss.CompleteColor{TrueColor: "#948B80", ANSI256: "246", ANSI: "8"}
 	CBorder = lipgloss.CompleteColor{TrueColor: "#524940", ANSI256: "240", ANSI: "8"}
 	CEmpty = lipgloss.CompleteColor{TrueColor: "#5C544B", ANSI256: "240", ANSI: "8"}
 	CChipBg = lipgloss.CompleteColor{TrueColor: "#2C2722", ANSI256: "236", ANSI: "0"}
