@@ -90,16 +90,24 @@ type Sample struct {
 
 // Run is the outcome of running one workload with N threads.
 type Run struct {
-	Workload string   `json:"workload"`
-	Unit     string   `json:"unit"`
-	Threads  int      `json:"threads"`
-	Seconds  float64  `json:"seconds"`
-	Rate     float64  `json:"rate"`
-	CV       float64  `json:"cv_pct"`
-	StealPct float64  `json:"steal_pct"`
-	BusyPct  float64  `json:"busy_pct"`
-	MHz      float64  `json:"mhz,omitempty"`
-	Samples  []Sample `json:"samples,omitempty"`
+	Workload string    `json:"workload"`
+	Unit     string    `json:"unit"`
+	Threads  int       `json:"threads"`
+	Seconds  float64   `json:"seconds"`
+	Rate     float64   `json:"rate"`
+	CV       float64   `json:"cv_pct"`
+	StealPct float64   `json:"steal_pct"`
+	BusyPct  float64   `json:"busy_pct"`
+	MHz      float64   `json:"mhz,omitempty"`
+	CoreMHz  []float64 `json:"core_mhz,omitempty"`
+	Samples  []Sample  `json:"samples,omitempty"`
+}
+
+// CoreFreq holds idle and under-load frequency (MHz) for one logical CPU.
+type CoreFreq struct {
+	Core    int     `json:"core"`
+	IdleMHz float64 `json:"idle_mhz,omitempty"`
+	LoadMHz float64 `json:"load_mhz,omitempty"`
 }
 
 // Exec runs workload w on threads goroutines for d, sampling every step.
@@ -146,6 +154,8 @@ func Exec(ctx context.Context, w Workload, threads int, d, step time.Duration, k
 	tk := time.NewTicker(step)
 	var rates []float64
 	var mhzs []float64
+	var coreSum []float64
+	var coreCnt []int
 	prevOps, prevT, prevSt := int64(0), t0, st0
 	done := time.After(d)
 loop:
@@ -159,7 +169,23 @@ loop:
 			cur := ops.Load()
 			st := ReadTimes()
 			u := Delta(prevSt, st)
-			s := Sample{T: stats.Round(now.Sub(t0).Seconds(), 2), Rate: float64(cur-prevOps) * scale / now.Sub(prevT).Seconds(), StealPct: stats.Round(u.Steal, 2), BusyPct: stats.Round(u.Busy, 1), MHz: stats.Round(sysinfo.CurrentMHz(), 0)}
+			per := sysinfo.CurrentMHzPerCore()
+			curMHz := meanNonZero(per)
+			if len(per) > len(coreSum) {
+				ns := make([]float64, len(per))
+				copy(ns, coreSum)
+				coreSum = ns
+				nc := make([]int, len(per))
+				copy(nc, coreCnt)
+				coreCnt = nc
+			}
+			for i, f := range per {
+				if f > 0 {
+					coreSum[i] += f
+					coreCnt[i]++
+				}
+			}
+			s := Sample{T: stats.Round(now.Sub(t0).Seconds(), 2), Rate: float64(cur-prevOps) * scale / now.Sub(prevT).Seconds(), StealPct: stats.Round(u.Steal, 2), BusyPct: stats.Round(u.Busy, 1), MHz: stats.Round(curMHz, 0)}
 			s.Rate = stats.Round(s.Rate, 1)
 			rates = append(rates, s.Rate)
 			if s.MHz > 0 {
@@ -187,7 +213,35 @@ loop:
 	r.StealPct = stats.Round(u.Steal, 2)
 	r.BusyPct = stats.Round(u.Busy, 1)
 	r.MHz = stats.Round(stats.Mean(mhzs), 0)
+	if len(coreSum) > 0 {
+		cm := make([]float64, len(coreSum))
+		anyNZ := false
+		for i := range coreSum {
+			if coreCnt[i] > 0 {
+				cm[i] = stats.Round(coreSum[i]/float64(coreCnt[i]), 0)
+				anyNZ = true
+			}
+		}
+		if anyNZ {
+			r.CoreMHz = cm
+		}
+	}
 	return r
+}
+
+func meanNonZero(xs []float64) float64 {
+	var t float64
+	n := 0
+	for _, x := range xs {
+		if x > 0 {
+			t += x
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return t / float64(n)
 }
 
 // Result is the CPU section of the report.
@@ -203,6 +257,7 @@ type Result struct {
 	IdleMHz     float64    `json:"idle_mhz,omitempty"`
 	LoadMHz     float64    `json:"load_mhz,omitempty"`
 	FreqDropPct float64    `json:"freq_drop_pct,omitempty"`
+	CoreFreqs   []CoreFreq `json:"core_freqs,omitempty"`
 	Sustained   *Sustained `json:"sustained,omitempty"`
 }
 
@@ -265,7 +320,8 @@ func RunSuite(ctx context.Context, o Options) *Result {
 	}
 	th := runtime.NumCPU()
 	res := &Result{Threads: th}
-	res.IdleMHz = stats.Round(sysinfo.CurrentMHz(), 0)
+	idlePer := sysinfo.CurrentMHzPerCore()
+	res.IdleMHz = stats.Round(meanNonZero(idlePer), 0)
 	step := 250 * time.Millisecond
 	for _, w := range Workloads {
 		if ctx.Err() != nil {
@@ -275,6 +331,8 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		res.Single = append(res.Single, Exec(ctx, w, 1, o.SingleDur, step, false, nil))
 	}
 	var mhz []float64
+	var loadSum []float64
+	var loadCnt []int
 	for _, w := range Workloads {
 		if ctx.Err() != nil {
 			return res
@@ -288,6 +346,20 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		if r.MHz > 0 {
 			mhz = append(mhz, r.MHz)
 		}
+		if len(r.CoreMHz) > len(loadSum) {
+			ns := make([]float64, len(r.CoreMHz))
+			copy(ns, loadSum)
+			loadSum = ns
+			nc := make([]int, len(r.CoreMHz))
+			copy(nc, loadCnt)
+			loadCnt = nc
+		}
+		for i, f := range r.CoreMHz {
+			if f > 0 {
+				loadSum[i] += f
+				loadCnt[i]++
+			}
+		}
 	}
 	res.ScoreSingle = Score(res.Single, false)
 	res.ScoreMulti = Score(res.Multi, false)
@@ -298,6 +370,19 @@ func RunSuite(ctx context.Context, o Options) *Result {
 	res.LoadMHz = stats.Round(stats.Mean(mhz), 0)
 	if res.IdleMHz > 0 && res.LoadMHz > 0 {
 		res.FreqDropPct = stats.Round((res.IdleMHz-res.LoadMHz)/res.IdleMHz*100, 1)
+	}
+	ncores := max(len(idlePer), len(loadSum))
+	for i := 0; i < ncores; i++ {
+		var im, lm float64
+		if i < len(idlePer) && idlePer[i] > 0 {
+			im = stats.Round(idlePer[i], 0)
+		}
+		if i < len(loadSum) && loadCnt[i] > 0 {
+			lm = stats.Round(loadSum[i]/float64(loadCnt[i]), 0)
+		}
+		if im > 0 || lm > 0 {
+			res.CoreFreqs = append(res.CoreFreqs, CoreFreq{Core: i, IdleMHz: im, LoadMHz: lm})
+		}
 	}
 	if o.SustainedDur > 0 && ctx.Err() == nil {
 		res.Sustained = RunSustained(ctx, o.SustainedDur, p)

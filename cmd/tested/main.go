@@ -115,7 +115,7 @@ func run(o *options) int {
 	}
 	show := func(keys ...string) {
 		if ui.Fancy {
-			live.Print(human, r.Pretty(h.width, keys...))
+			live.Print(human, r.PrettyVerbose(h.width, o.verbose, keys...))
 			return
 		}
 		var b strings.Builder
@@ -293,17 +293,17 @@ func renderSaved(o *options) int {
 	h, live := setupOutput(o)
 	live.Done()
 	r.Grade()
-	io.WriteString(h.w, renderAll(r, h.width))
+	io.WriteString(h.w, renderAll(r, h.width, o.verbose))
 	return writeReports(o, r, h)
 }
 
 // renderAll is the full report body (header, host, sections) without the verdict.
-func renderAll(r *report.Report, width int) string {
+func renderAll(r *report.Report, width int, verbose bool) string {
 	var b strings.Builder
 	if ui.Fancy {
 		b.WriteString(report.Header(r.Version, r.Profile, "", width))
 		b.WriteString(r.HostCard(hostGeo(r), width))
-		b.WriteString(r.Pretty(width, "cpu", "disk", "net", "ip", "dpi", "long"))
+		b.WriteString(r.PrettyVerbose(width, verbose, "cpu", "disk", "net", "ip", "dpi", "long"))
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%s %s · profile %s%s\n", ui.Bold("tested"), r.Version, r.Profile, ui.Dim("  · "+app.Repo))

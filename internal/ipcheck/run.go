@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -34,9 +35,18 @@ func Run(ctx context.Context, o Options) *Result {
 		return r
 	}
 
-	p("geolocation databases, service regions, DNSBL")
+	p("geolocation databases, service regions, DNSBL, DTIH")
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var dtihEntries []dtihEntry
+	var dtihErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		dtihEntries, dtihErr = FetchDTIH(c)
+	}()
 	// geo databases
 	for _, s := range GeoSources {
 		if s.full && !o.Full {
@@ -97,6 +107,18 @@ func Run(ctx context.Context, o Options) *Result {
 	sort.SliceStable(r.Geo, func(i, j int) bool { return geoOrder(r.Geo[i].Source) < geoOrder(r.Geo[j].Source) })
 	sort.SliceStable(r.Services, func(i, j int) bool { return svcOrder(r.Services[i].Name) < svcOrder(r.Services[j].Name) })
 	Aggregate(r)
+
+	if dtihErr != nil {
+		r.DTIH = &DTIH{ASN: r.ASN, Error: shortErr(dtihErr)}
+	} else if len(dtihEntries) > 0 {
+		var asnPfx []netip.Prefix
+		if r.ASN > 0 && ctx.Err() == nil {
+			c, cancel := context.WithTimeout(ctx, 6*time.Second)
+			asnPfx, _ = FetchASNPrefixes(c, r.ASN)
+			cancel()
+		}
+		r.DTIH = EvaluateDTIH(dtihEntries, r.IPv4, r.IPv6, r.ASN, asnPfx)
+	}
 
 	// DPI: auto = only when the IP is Russian (where TSPU is relevant).
 	reason := ""

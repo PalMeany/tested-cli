@@ -5,6 +5,7 @@ package sysinfo
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -84,28 +85,44 @@ func gatherVirt(in *Info) VirtInput {
 	return v
 }
 
+// CurrentMHzPerCore reads scaling_cur_freq for each logical CPU (falling back to /proc/cpuinfo).
+func CurrentMHzPerCore() []float64 {
+	ncpu := runtime.NumCPU()
+	var out []float64
+	found := 0
+	for i := 0; i < 1024; i++ {
+		dir := fmt.Sprintf("/sys/devices/system/cpu/cpu%d", i)
+		if i >= ncpu && !exists(dir) {
+			break
+		}
+		f := khzFile(dir + "/cpufreq/scaling_cur_freq")
+		if f > 0 {
+			found++
+		}
+		out = append(out, f)
+	}
+	if found > 0 {
+		return out
+	}
+	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		return ParseCPUInfoMHzPerCore(string(b))
+	}
+	return nil
+}
+
 // CurrentMHz averages scaling_cur_freq across CPUs (falls back to /proc/cpuinfo "cpu MHz").
 func CurrentMHz() float64 {
+	per := CurrentMHzPerCore()
 	var t float64
 	n := 0
-	for i := 0; i < 1024; i++ {
-		p := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i)
-		f := khzFile(p)
-		if f == 0 {
-			if i == 0 {
-				break
-			}
-			continue
+	for _, f := range per {
+		if f > 0 {
+			t += f
+			n++
 		}
-		t += f
-		n++
 	}
 	if n > 0 {
 		return t / float64(n)
-	}
-	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
-		_, _, _, mhz, _ := ParseCPUInfo(string(b))
-		return mhz
 	}
 	return 0
 }

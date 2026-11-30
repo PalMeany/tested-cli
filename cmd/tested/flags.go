@@ -238,7 +238,7 @@ flags:
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
   --hide-ip          mask the public IP in all outputs
-  -v, --verbose      full grade breakdown: every reason, the A thresholds and the overall formula
+  -v, --verbose      full grade breakdown and per-core CPU frequencies (for >16 cores)
   --version          print version
 
 run without installing:

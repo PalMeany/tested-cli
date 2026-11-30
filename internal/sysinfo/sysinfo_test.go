@@ -27,6 +27,10 @@ func TestParseCPUInfo(t *testing.T) {
 	if len(flags) != 5 {
 		t.Fatalf("flags %v", flags)
 	}
+	per := ParseCPUInfoMHzPerCore(cpuinfo)
+	if len(per) != 2 || per[0] < 2445 || per[1] != 2445 {
+		t.Fatalf("per-core mhz %v", per)
+	}
 }
 
 func TestParseMeminfo(t *testing.T) {

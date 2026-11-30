@@ -250,6 +250,20 @@ func (r *Report) Tables() []Table {
 		}
 		t.Note = note
 		ts = append(ts, t)
+		if len(c.CoreFreqs) > 0 {
+			ft := Table{Title: "CPU · frequency (MHz, idle -> load)", Headers: []string{"core", "idle", "load"}, Right: map[int]bool{1: true, 2: true}}
+			for _, cf := range c.CoreFreqs {
+				im, lm := "—", "—"
+				if cf.IdleMHz > 0 {
+					im = f0(cf.IdleMHz)
+				}
+				if cf.LoadMHz > 0 {
+					lm = f0(cf.LoadMHz)
+				}
+				ft.Rows = append(ft.Rows, []string{fmt.Sprintf("c%d", cf.Core), im, lm})
+			}
+			ts = append(ts, ft)
+		}
 		if s := c.Sustained; s != nil {
 			ts = append(ts, KV(fmt.Sprintf("CPU sustained · %.0fs all threads", s.Seconds),
 				"first 10s", fmt.Sprintf("%.0f ops/s", s.FirstRate),
@@ -440,6 +454,41 @@ func (r *Report) ipTables() []Table {
 		}
 		ts = append(ts, t)
 	}
+	if d := ip.DTIH; d != nil {
+		t := Table{Title: "IP · Kinetio DTIH (dtih.kinetio.cc)", Headers: []string{"scope", "status", "detail"}}
+		if d.Error != "" {
+			t.Rows = append(t.Rows, []string{"feed", ui.Dim("error"), d.Error})
+		} else {
+			if d.Listed {
+				det := d.MatchNetwork
+				if len(d.AttackTypes) > 0 {
+					det += " · " + strings.Join(d.AttackTypes, ", ")
+				}
+				t.Rows = append(t.Rows, []string{"IP", ui.Red("listed"), det})
+			} else {
+				t.Rows = append(t.Rows, []string{"IP", ui.Green("clean"), fmt.Sprintf("%d entries checked", d.TotalEntries)})
+			}
+			if d.Subnet24 != "" {
+				if d.Subnet24Hits > 0 {
+					st := ui.Yellow(fmt.Sprintf("%d hits", d.Subnet24Hits))
+					if d.Subnet24Hits >= 3 {
+						st = ui.Red(fmt.Sprintf("%d hits", d.Subnet24Hits))
+					}
+					t.Rows = append(t.Rows, []string{d.Subnet24, st, dtihTypesStr(d.Subnet24Types)})
+				} else {
+					t.Rows = append(t.Rows, []string{d.Subnet24, ui.Green("clean"), "0 hits"})
+				}
+			}
+			if d.ASN > 0 && d.ASNPrefixes > 0 {
+				if d.ASNHits > 0 {
+					t.Rows = append(t.Rows, []string{fmt.Sprintf("AS%d", d.ASN), ui.Yellow(fmt.Sprintf("%d hits", d.ASNHits)), fmt.Sprintf("%d prefixes · %s", d.ASNPrefixes, dtihTypesStr(d.ASNTypes))})
+				} else {
+					t.Rows = append(t.Rows, []string{fmt.Sprintf("AS%d", d.ASN), ui.Green("clean"), fmt.Sprintf("%d prefixes", d.ASNPrefixes)})
+				}
+			}
+		}
+		ts = append(ts, t)
+	}
 	if d := ip.DPI; d != nil {
 		t := Table{Title: fmt.Sprintf("DPI / censorship · %s · verdict: %s", d.Reason, d.Verdict), Headers: []string{"probe", "kind", "status", "detail"}}
 		for _, p := range d.Probes {
@@ -497,6 +546,22 @@ func countriesStr(m map[string]int) string {
 		p = append(p, fmt.Sprintf("%s×%d", k, m[k]))
 	}
 	return strings.Join(p, " ")
+}
+
+func dtihTypesStr(m map[string]int) string {
+	if len(m) == 0 {
+		return "unknown"
+	}
+	var ks []string
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Slice(ks, func(i, j int) bool { return m[ks[i]] > m[ks[j]] || (m[ks[i]] == m[ks[j]] && ks[i] < ks[j]) })
+	var p []string
+	for _, k := range ks {
+		p = append(p, fmt.Sprintf("%s×%d", k, m[k]))
+	}
+	return strings.Join(p, ", ")
 }
 
 func streams(n interface{}) int {

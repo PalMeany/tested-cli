@@ -45,3 +45,6 @@ func collectOS(in *Info) {
 
 // CurrentMHz is unavailable on macOS without private APIs.
 func CurrentMHz() float64 { return 0 }
+
+// CurrentMHzPerCore is unavailable on macOS without private APIs.
+func CurrentMHzPerCore() []float64 { return nil }

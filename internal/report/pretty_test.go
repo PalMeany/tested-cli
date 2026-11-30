@@ -20,9 +20,16 @@ func fixture() *Report {
 	r := &Report{SchemaVersion: 1, Tool: "tested", Version: "v0.2.0", Profile: "long", Seconds: 3720, Timings: map[string]float64{}}
 	r.System = &sysinfo.Info{Hostname: "vps-1", OS: "Debian GNU/Linux 12 (bookworm)", Kernel: "6.1.0-28-amd64", Arch: "amd64",
 		CPUModel: "AMD EPYC 7763 64-Core Processor With A Very Long Marketing Name", Cores: 4, Threads: 4, MaxMHz: 3500,
-		RAMBytes: 8 << 30, RAMAvailable: 6 << 30, DiskBytes: 80 << 30, DiskFree: 61 << 30, Virt: "KVM", VirtDetail: "QEMU Standard PC",
+		RAMBytes: 8 << 30, RAMAvailable: 6 << 30, SwapBytes: 2 << 30, DiskBytes: 80 << 30, DiskFree: 61 << 30, Virt: "KVM", VirtDetail: "QEMU Standard PC",
 		TCPCC: "bbr", Qdisc: "fq", IPv4: true, UptimeSec: 86400 * 3, LoadAvg: "0.10 0.05 0.01"}
 	r.CPU = &cpubench.Result{Threads: 4, ScoreSingle: 1080, ScoreMulti: 3900, Scaling: 90, StealMax: 4.2,
+		IdleMHz: 2200, LoadMHz: 4310,
+		CoreFreqs: []cpubench.CoreFreq{
+			{Core: 0, IdleMHz: 2202, LoadMHz: 4311},
+			{Core: 1, IdleMHz: 2210, LoadMHz: 4315},
+			{Core: 2, IdleMHz: 2198, LoadMHz: 4305},
+			{Core: 3, IdleMHz: 2205, LoadMHz: 4310},
+		},
 		Single:    []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 1100}},
 		Multi:     []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 4000, StealPct: 4.2, CV: 3}},
 		Sustained: &cpubench.Sustained{Seconds: 75, DropPct: 14, Samples: []cpubench.Sample{{Rate: 10}, {Rate: 9}, {Rate: 8}}}}
@@ -45,6 +52,7 @@ func fixture() *Report {
 		Geo:      []ipcheck.Geo{{Source: "ipinfo.io", Country: "DE", City: "Frankfurt", ASN: 64500}, {Source: "maxmind", Country: "NL"}},
 		Services: []ipcheck.Service{{Name: "Google", Status: "ok", Region: "DE"}, {Name: "ChatGPT", Status: "blocked", Detail: "unsupported_country"}, {Name: "Netflix", Status: "ok", Region: "NL"}},
 		DNSBL:    &ipcheck.DNSBL{Checked: 23, Listed: []ipcheck.DNSBLHit{{Zone: "b.barracudacentral.org", Answer: "127.0.0.2", Major: true}}},
+		DTIH:     &ipcheck.DTIH{TotalEntries: 35000, Subnet24: "203.0.113.0/24", Subnet24Hits: 1, Subnet24Types: map[string]int{"scanner": 1}, ASN: 64500, ASNPrefixes: 4, ASNHits: 5, ASNTypes: map[string]int{"scanner": 4, "bruteforce": 1}},
 		DPI:      &ipcheck.DPI{Reason: "flag", Verdict: "tcp16-freeze", Blocked: 1, Total: 2, Probes: []ipcheck.DPIProbe{{Name: "hetzner", Kind: "tcp16", Status: "blocked", Detail: "froze at 16 KB"}, {Name: "google", Kind: "sni", Status: "ok"}}}}
 	r.Long = &long.Result{Seconds: 3600, CPUCV: 3, StealMax: 1.2, CPU: []long.CPUSample{{Rate: 100}, {Rate: 98}, {Rate: 101}},
 		Targets:   []long.TargetSummary{{ID: "fra-x", City: "Frankfurt", P50: 3, P95: 4, P99: 9, LossPct: 0.1, Spikes: 2}},
@@ -98,9 +106,9 @@ func TestPrettyContent(t *testing.T) {
 	}
 	plain := ui.Strip(out)
 	for _, want := range []string{
-		"tested-cli", "v0.2.0", "╭─ ▸ Host", "EPYC", "8.0 GiB", "80.0 GiB", "203.0.113.7", "Frankfurt, DE", "AS64500", "Debian", "KVM",
-		"◆ CPU", "▰", "▱", "✓", "⚠", "✗", "◷ Long run", "⊘ DPI", "tcp16-freeze",
-		"Frankfurt", "fra-x", "▁", "HTTP 429", "100%", "ChatGPT", "barracuda", "★ Verdict", "████", "JSON report  r.json",
+		"tested-cli", "v0.2.0", "╭─ ▸ Host", "EPYC", "8.0 GiB", "Swap", "2.0 GiB", "80.0 GiB", "203.0.113.7", "Frankfurt, DE", "AS64500", "Debian", "KVM",
+		"◆ CPU", "frequency (MHz, idle -> load)", "c0:", "2202 -> 4311", "▰", "▱", "✓", "⚠", "✗", "◷ Long run", "⊘ DPI", "tcp16-freeze",
+		"Frankfurt", "fra-x", "▁", "HTTP 429", "100%", "Google (DE)", "Netflix (NL)", "ChatGPT", "barracuda", "Kinetio DTIH", "scanner×4", "★ Verdict", "████", "JSON report  r.json",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("fancy output lacks %q", want)
@@ -177,5 +185,23 @@ func TestJSONAndMarkdownKeepWorking(t *testing.T) {
 	s := md.String()
 	if strings.Contains(s, "\x1b") || !strings.Contains(s, "**Overall: ") || !strings.Contains(s, "| area | grade | summary |") {
 		t.Fatalf("markdown: %s", s[:200])
+	}
+}
+
+func TestPerCoreFreqVerboseThreshold(t *testing.T) {
+	defer ui.Setup(ui.Resolved{})
+	ui.Setup(ui.Resolved{Color: false, Fancy: true})
+	r := fixture()
+	r.CPU.CoreFreqs = nil
+	for i := 0; i < 32; i++ {
+		r.CPU.CoreFreqs = append(r.CPU.CoreFreqs, cpubench.CoreFreq{Core: i, IdleMHz: 2200, LoadMHz: 4300})
+	}
+	normal := r.PrettyVerbose(96, false, "cpu")
+	if strings.Contains(normal, "c31:") || !strings.Contains(normal, "--verbose for per-core") {
+		t.Fatalf("32 cores without verbose should collapse:\n%s", normal)
+	}
+	verbose := r.PrettyVerbose(96, true, "cpu")
+	if !strings.Contains(verbose, "c31:") || !strings.Contains(verbose, "frequency (MHz, idle -> load)") {
+		t.Fatalf("32 cores with verbose should expand:\n%s", verbose)
 	}
 }

@@ -58,6 +58,17 @@ func Penalties(r *Result) []Penalty {
 			add(pen, "listed in %d DNSBL (%d major): %s", major+minor, major, strings.Join(zs, ", "))
 		}
 	}
+	if d := r.DTIH; d != nil && d.Error == "" {
+		if d.Listed {
+			if len(d.AttackTypes) > 0 {
+				add(25, "listed in Kinetio DTIH (%s)", strings.Join(d.AttackTypes, ", "))
+			} else {
+				add(25, "listed in Kinetio DTIH")
+			}
+		} else if d.Subnet24Hits >= 3 {
+			add(5, "noisy /24 in Kinetio DTIH (%d entries)", d.Subnet24Hits)
+		}
+	}
 	flags := map[string]bool{}
 	for _, f := range r.Flags {
 		flags[f] = true
@@ -161,6 +172,17 @@ func Mask(r *Result) {
 	}
 	for i := range r.Services {
 		r.Services[i].Detail = rep(r.Services[i].Detail)
+	}
+	if r.DTIH != nil {
+		r.DTIH.MatchNetwork = rep(r.DTIH.MatchNetwork)
+		if r.DTIH.Subnet24 != "" {
+			if ip, _, ok := strings.Cut(r.DTIH.Subnet24, "/"); ok {
+				r.DTIH.Subnet24 = MaskIP(ip) + "/24"
+			}
+		}
+		for i := range r.DTIH.ASNSample {
+			r.DTIH.ASNSample[i] = rep(r.DTIH.ASNSample[i])
+		}
 	}
 	if r.RDNS != "" {
 		r.RDNS = "(hidden)"

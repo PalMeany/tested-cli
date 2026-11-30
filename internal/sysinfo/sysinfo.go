@@ -138,6 +138,42 @@ func ParseCPUInfo(s string) (model string, cores, sockets int, mhz float64, flag
 	return
 }
 
+// ParseCPUInfoMHzPerCore extracts per-logical-CPU MHz values from /proc/cpuinfo.
+func ParseCPUInfoMHzPerCore(s string) []float64 {
+	var out []float64
+	proc := -1
+	sc := bufio.NewScanner(strings.NewReader(s))
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		switch k {
+		case "processor":
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 && n < 4096 {
+				proc = n
+			}
+		case "cpu MHz":
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				idx := proc
+				if idx < 0 {
+					idx = len(out)
+				}
+				if idx >= len(out) {
+					grown := make([]float64, idx+1)
+					copy(grown, out)
+					out = grown
+				}
+				out[idx] = f
+			}
+		}
+	}
+	return out
+}
+
 // ParseMeminfo returns MemTotal, MemAvailable and SwapTotal in bytes.
 func ParseMeminfo(s string) (total, avail, swap uint64) {
 	sc := bufio.NewScanner(strings.NewReader(s))

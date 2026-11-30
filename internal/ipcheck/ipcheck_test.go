@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,40 @@ func TestTCP16Probe(t *testing.T) {
 	defer cancel()
 	if p := probeTCP16(ctx, "stall", stall.URL); p.Status != "throttled" || p.Bytes < 8<<10 {
 		t.Fatalf("stall: %+v", p)
+	}
+}
+
+func TestDTIHParseAndEvaluate(t *testing.T) {
+	raw := []byte(`{"feed":"public","entries":[
+		{"network":"81.90.24.10","family":4,"scope":"global","rung":"address","attack_types":["scanner"],"confidence":0},
+		{"network":"81.90.24.20","family":4,"scope":"global","rung":"address","attack_types":["bruteforce","scanner"],"confidence":0},
+		{"network":"81.90.25.0/24","family":4,"scope":"global","rung":"subnet","attack_types":["recon"],"confidence":0},
+		{"network":"1.2.3.4","family":4,"scope":"global","rung":"address","attack_types":["scanner"],"confidence":0}
+	]}`)
+	entries, err := ParseDTIHFeed(raw)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("ParseDTIHFeed: %v, len=%d", err, len(entries))
+	}
+	asnPfx := []netip.Prefix{
+		netip.MustParsePrefix("81.90.24.0/23"),
+	}
+	d := EvaluateDTIH(entries, "81.90.24.10", "", 200954, asnPfx)
+	if !d.Listed || d.MatchNetwork != "81.90.24.10" || len(d.AttackTypes) != 1 || d.AttackTypes[0] != "scanner" {
+		t.Fatalf("listed mismatch: %+v", d)
+	}
+	if d.Subnet24 != "81.90.24.0/24" || d.Subnet24Hits != 2 || d.Subnet24Types["scanner"] != 2 || d.Subnet24Types["bruteforce"] != 1 {
+		t.Fatalf("subnet24 mismatch: %+v", d)
+	}
+	if d.ASNHits != 3 || d.ASNPrefixes != 1 || d.ASNTypes["recon"] != 1 {
+		t.Fatalf("asn mismatch: %+v", d)
+	}
+
+	r := &Result{IPv4: "81.90.24.10", Country: "PL", DTIH: d}
+	if s, _ := Score(r); s != 75 {
+		t.Fatalf("expected score 75 for DTIH-listed IP, got %d", s)
+	}
+	Mask(r)
+	if strings.Contains(r.DTIH.MatchNetwork, "24.10") || !strings.HasPrefix(r.DTIH.Subnet24, "81.90.*.*") {
+		t.Fatalf("mask failed: %+v", r.DTIH)
 	}
 }

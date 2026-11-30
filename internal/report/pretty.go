@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/PalMeany/tested-cli/internal/app"
+	"github.com/PalMeany/tested-cli/internal/cpubench"
 	"github.com/PalMeany/tested-cli/internal/ipcheck"
 	"github.com/PalMeany/tested-cli/internal/ui"
 )
@@ -66,7 +67,7 @@ func (r *Report) HostCard(q *ipcheck.Geo, w int) string {
 	if s.RAMAvailable > 0 {
 		ram += " (" + bytesFmt(s.RAMAvailable) + " free)"
 	}
-	ram += " · swap " + bytesFmt(s.SwapBytes)
+	swap := bytesFmt(s.SwapBytes)
 	disk := ""
 	if s.DiskBytes > 0 {
 		disk = bytesFmt(s.DiskBytes) + " (" + bytesFmt(s.DiskFree) + " free)"
@@ -95,7 +96,7 @@ func (r *Report) HostCard(q *ipcheck.Geo, w int) string {
 		osk += " · " + s.Kernel
 	}
 	osk += " (" + s.Arch + ")"
-	left := [][2]string{{"CPU", s.CPUModel}, {"Cores", cores}, {"RAM", ram}, {"Disk", disk}, {"Virt", virt}}
+	left := [][2]string{{"CPU", s.CPUModel}, {"Cores", cores}, {"RAM", ram}, {"Swap", swap}, {"Disk", disk}, {"Virt", virt}}
 	right := [][2]string{{"IP", ip}, {"Geo", geo}, {"AS", as}, {"OS", osk}, {"Net", strings.Join(stack, " · ")}}
 	var body []string
 	if iw >= 72 {
@@ -295,12 +296,17 @@ func section(s string) string { return ui.Accent("┄ ") + ui.Key(s) }
 
 // Pretty renders the given sections ("cpu", "disk", "net", "ip", "dpi", "long") as boxes.
 func (r *Report) Pretty(w int, keys ...string) string {
+	return r.PrettyVerbose(w, false, keys...)
+}
+
+// PrettyVerbose renders the given sections as boxes, expanding verbose details when requested.
+func (r *Report) PrettyVerbose(w int, verbose bool, keys ...string) string {
 	var b strings.Builder
 	for _, k := range keys {
 		var box string
 		switch k {
 		case "cpu":
-			box = r.cpuBox(w)
+			box = r.cpuBox(w, verbose)
 		case "disk":
 			box = r.diskBox(w)
 		case "net":
@@ -319,7 +325,7 @@ func (r *Report) Pretty(w int, keys ...string) string {
 	return b.String()
 }
 
-func (r *Report) cpuBox(w int) string {
+func (r *Report) cpuBox(w int, verbose bool) string {
 	c := r.CPU
 	if c == nil {
 		return ""
@@ -361,13 +367,82 @@ func (r *Report) cpuBox(w int) string {
 		}
 		t.Rows = append(t.Rows, row)
 	}
-	if c.IdleMHz > 0 && c.LoadMHz > 0 {
+	showPerCore := len(c.CoreFreqs) > 0 && (len(c.CoreFreqs) <= 16 || verbose)
+	if !showPerCore && c.IdleMHz > 0 && c.LoadMHz > 0 {
 		t.Note = fmt.Sprintf("frequency %.0f → %.0f MHz under load", c.IdleMHz, c.LoadMHz)
+		if len(c.CoreFreqs) > 16 {
+			t.Note += fmt.Sprintf(" · %d cores (--verbose for per-core)", len(c.CoreFreqs))
+		}
 	}
 	body = append(body, "")
 	body = append(body, grid(t, iw)...)
+	if showPerCore {
+		body = append(body, "")
+		body = append(body, coreFreqLines(c.CoreFreqs, iw)...)
+	}
 	body = append(body, reasons(b)...)
 	return ui.Box(title("◆", "CPU", "oversell & performance"), r.badge("CPU"), body, w)
+}
+
+func coreFreqLines(fs []cpubench.CoreFreq, iw int) []string {
+	if len(fs) == 0 {
+		return nil
+	}
+	labW, idleW, loadW := 3, 4, 4
+	for _, cf := range fs {
+		if l := len(fmt.Sprintf("c%d:", cf.Core)); l > labW {
+			labW = l
+		}
+		if cf.IdleMHz >= 10000 {
+			idleW = 5
+		}
+		if cf.LoadMHz >= 10000 {
+			loadW = 5
+		}
+	}
+	fmtVal := func(v float64, width int) string {
+		if v <= 0 {
+			return fmt.Sprintf("%*s", width, "—")
+		}
+		return fmt.Sprintf("%*.0f", width, v)
+	}
+	cells := make([]string, len(fs))
+	cellW := 0
+	for i, cf := range fs {
+		lab := fmt.Sprintf("%-*s", labW, fmt.Sprintf("c%d:", cf.Core))
+		cell := ui.Key(lab) + " " + ui.Text(fmtVal(cf.IdleMHz, idleW)) + ui.Dim(" -> ") + ui.Value(fmtVal(cf.LoadMHz, loadW))
+		cells[i] = cell
+		if l := ui.VisibleLen(cell); l > cellW {
+			cellW = l
+		}
+	}
+	cols, gap := 4, 3
+	switch {
+	case 2+4*cellW+3*3 <= iw:
+		cols, gap = 4, 3
+	case 2+4*cellW+3*2 <= iw:
+		cols, gap = 4, 2
+	default:
+		gap = 2
+		cols = max(1, (iw-2+gap)/(cellW+gap))
+		if cols > 4 {
+			cols = 4
+		}
+	}
+	sep := strings.Repeat(" ", gap)
+	out := []string{ui.Truncate(ui.Dim("frequency (MHz, idle -> load)"), iw)}
+	for i := 0; i < len(cells); i += cols {
+		var row strings.Builder
+		row.WriteString("  ")
+		for j := i; j < i+cols && j < len(cells); j++ {
+			if j > i {
+				row.WriteString(sep)
+			}
+			row.WriteString(cells[j])
+		}
+		out = append(out, ui.Truncate(row.String(), iw))
+	}
+	return out
 }
 
 func reasons(b Badge) []string {
@@ -683,8 +758,12 @@ func (r *Report) ipBox(w int) string {
 				detail = append(detail, ui.Red("✗ ")+ui.Text(s.Name)+ui.Dim(" "+s.Status+" "+s.Detail))
 			}
 			chip := ic + " " + ui.Text(s.Name)
-			if s.Region != "" && ip.Country != "" && len(s.Region) == 2 && !strings.EqualFold(s.Region, ip.Country) {
-				chip += " " + ui.Yellow(s.Region)
+			if s.Region != "" {
+				if ip.Country != "" && len(s.Region) == 2 && !strings.EqualFold(s.Region, ip.Country) {
+					chip += " " + ui.Yellow("("+s.Region+")")
+				} else {
+					chip += " " + ui.Dim("("+s.Region+")")
+				}
 			}
 			chips = append(chips, chip)
 		}
@@ -708,6 +787,40 @@ func (r *Report) ipBox(w int) string {
 		}
 		if len(b.Refused) > 0 {
 			body = append(body, wrapDim("refused by resolver (not counted): "+strings.Join(b.Refused, ", "), iw)...)
+		}
+	}
+	if d := ip.DTIH; d != nil {
+		body = append(body, "", section("Kinetio DTIH · dtih.kinetio.cc"))
+		if d.Error != "" {
+			body = append(body, ui.Truncate(ui.Dim("· unavailable ("+d.Error+")"), iw))
+		} else {
+			if d.Listed {
+				det := d.MatchNetwork
+				if len(d.AttackTypes) > 0 {
+					det += " · " + strings.Join(d.AttackTypes, ", ")
+				}
+				body = append(body, ui.Truncate(ui.Icon(0)+" "+ui.Red("IP listed")+" "+ui.Dim("("+det+")"), iw))
+			} else {
+				body = append(body, ui.Truncate(ui.Icon(2)+" "+ui.Text(fmt.Sprintf("IP clean (%d entries checked)", d.TotalEntries)), iw))
+			}
+			if d.Subnet24 != "" {
+				if d.Subnet24Hits > 0 {
+					lv := 1
+					if d.Subnet24Hits >= 3 {
+						lv = 0
+					}
+					body = append(body, ui.Truncate(ui.Icon(lv)+" "+ui.Key(d.Subnet24)+" "+ui.Value(fmt.Sprintf("%d hits", d.Subnet24Hits))+" "+ui.Dim("("+dtihTypesStr(d.Subnet24Types)+")"), iw))
+				} else {
+					body = append(body, ui.Truncate(ui.Icon(2)+" "+ui.Key(d.Subnet24)+" "+ui.Dim("clean (0 hits)"), iw))
+				}
+			}
+			if d.ASN > 0 && d.ASNPrefixes > 0 {
+				if d.ASNHits > 0 {
+					body = append(body, ui.Truncate(ui.Icon(1)+" "+ui.Key(fmt.Sprintf("AS%d", d.ASN))+" "+ui.Value(fmt.Sprintf("%d hits", d.ASNHits))+" "+ui.Dim(fmt.Sprintf("across %d prefixes (%s)", d.ASNPrefixes, dtihTypesStr(d.ASNTypes))), iw))
+				} else {
+					body = append(body, ui.Truncate(ui.Icon(2)+" "+ui.Key(fmt.Sprintf("AS%d", d.ASN))+" "+ui.Dim(fmt.Sprintf("clean across %d prefixes", d.ASNPrefixes)), iw))
+				}
+			}
 		}
 	}
 	sub := "reputation"

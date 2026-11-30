@@ -44,6 +44,24 @@ type DNSBL struct {
 	Errors  int        `json:"errors"`
 }
 
+// DTIH summarizes Kinetio DTIH (dtih.kinetio.cc) reputation for the IP, its /24, and its ASN.
+type DTIH struct {
+	TotalEntries  int            `json:"total_entries,omitempty"`
+	Listed        bool           `json:"listed"`
+	MatchNetwork  string         `json:"match_network,omitempty"`
+	MatchRung     string         `json:"match_rung,omitempty"`
+	AttackTypes   []string       `json:"attack_types,omitempty"`
+	Subnet24      string         `json:"subnet24,omitempty"`
+	Subnet24Hits  int            `json:"subnet24_hits,omitempty"`
+	Subnet24Types map[string]int `json:"subnet24_types,omitempty"`
+	ASN           int            `json:"asn,omitempty"`
+	ASNPrefixes   int            `json:"asn_prefixes,omitempty"`
+	ASNHits       int            `json:"asn_hits,omitempty"`
+	ASNTypes      map[string]int `json:"asn_types,omitempty"`
+	ASNSample     []string       `json:"asn_sample,omitempty"`
+	Error         string         `json:"error,omitempty"`
+}
+
 // DPIProbe is a single DPI/censorship probe.
 type DPIProbe struct {
 	Name   string  `json:"name"`
@@ -79,6 +97,7 @@ type Result struct {
 	Geo       []Geo          `json:"geo"`
 	Services  []Service      `json:"services"`
 	DNSBL     *DNSBL         `json:"dnsbl,omitempty"`
+	DTIH      *DTIH          `json:"dtih,omitempty"`
 	DPI       *DPI           `json:"dpi,omitempty"`
 	Score     int            `json:"score"`
 	Notes     []string       `json:"notes,omitempty"`
