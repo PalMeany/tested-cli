@@ -90,24 +90,25 @@ type Sample struct {
 
 // Run is the outcome of running one workload with N threads.
 type Run struct {
-	Workload string    `json:"workload"`
-	Unit     string    `json:"unit"`
-	Threads  int       `json:"threads"`
-	Seconds  float64   `json:"seconds"`
-	Rate     float64   `json:"rate"`
-	CV       float64   `json:"cv_pct"`
-	StealPct float64   `json:"steal_pct"`
-	BusyPct  float64   `json:"busy_pct"`
-	MHz      float64   `json:"mhz,omitempty"`
-	CoreMHz  []float64 `json:"core_mhz,omitempty"`
-	Samples  []Sample  `json:"samples,omitempty"`
+	Workload    string    `json:"workload"`
+	Unit        string    `json:"unit"`
+	Threads     int       `json:"threads"`
+	Seconds     float64   `json:"seconds"`
+	Rate        float64   `json:"rate"`
+	CV          float64   `json:"cv_pct"`
+	StealPct    float64   `json:"steal_pct"`
+	BusyPct     float64   `json:"busy_pct"`
+	MHz         float64   `json:"mhz,omitempty"`
+	CoreMHz     []float64 `json:"core_mhz,omitempty"`
+	Samples     []Sample  `json:"samples,omitempty"`
+	coreSamples [][]float64
 }
 
-// CoreFreq holds idle and under-load frequency (MHz) for one logical CPU.
+// CoreFreq holds start (initial under load) and end frequency (MHz) for one logical CPU during stress.
 type CoreFreq struct {
-	Core    int     `json:"core"`
-	IdleMHz float64 `json:"idle_mhz,omitempty"`
-	LoadMHz float64 `json:"load_mhz,omitempty"`
+	Core     int     `json:"core"`
+	StartMHz float64 `json:"start_mhz,omitempty"`
+	EndMHz   float64 `json:"end_mhz,omitempty"`
 }
 
 // Exec runs workload w on threads goroutines for d, sampling every step.
@@ -171,6 +172,9 @@ loop:
 			u := Delta(prevSt, st)
 			per := sysinfo.CurrentMHzPerCore()
 			curMHz := meanNonZero(per)
+			if len(per) > 0 {
+				r.coreSamples = append(r.coreSamples, per)
+			}
 			if len(per) > len(coreSum) {
 				ns := make([]float64, len(per))
 				copy(ns, coreSum)
@@ -246,34 +250,37 @@ func meanNonZero(xs []float64) float64 {
 
 // Result is the CPU section of the report.
 type Result struct {
-	Threads     int        `json:"threads"`
-	Single      []Run      `json:"single"`
-	Multi       []Run      `json:"multi"`
-	ScoreSingle float64    `json:"score_single"` // ~1000 = reference core (EPYC Milan @ ~2.5-3.5 GHz)
-	ScoreMulti  float64    `json:"score_multi"`
-	Scaling     float64    `json:"scaling_pct"` // multi / (single*threads)
-	StealPct    float64    `json:"steal_pct"`   // max steal over multi-thread phases
-	StealMax    float64    `json:"steal_max_pct"`
-	IdleMHz     float64    `json:"idle_mhz,omitempty"`
-	LoadMHz     float64    `json:"load_mhz,omitempty"`
-	FreqDropPct float64    `json:"freq_drop_pct,omitempty"`
-	CoreFreqs   []CoreFreq `json:"core_freqs,omitempty"`
-	Sustained   *Sustained `json:"sustained,omitempty"`
+	Threads      int        `json:"threads"`
+	Single       []Run      `json:"single"`
+	Multi        []Run      `json:"multi"`
+	ScoreSingle  float64    `json:"score_single"` // ~1000 = reference core (EPYC Milan @ ~2.5-3.5 GHz)
+	ScoreMulti   float64    `json:"score_multi"`
+	Scaling      float64    `json:"scaling_pct"` // multi / (single*threads)
+	StealPct     float64    `json:"steal_pct"`   // max steal over multi-thread phases
+	StealMax     float64    `json:"steal_max_pct"`
+	IdleMHz      float64    `json:"idle_mhz,omitempty"`
+	LoadMHz      float64    `json:"load_mhz,omitempty"`
+	LoadStartMHz float64    `json:"load_start_mhz,omitempty"`
+	LoadEndMHz   float64    `json:"load_end_mhz,omitempty"`
+	FreqDropPct  float64    `json:"freq_drop_pct,omitempty"`
+	CoreFreqs    []CoreFreq `json:"core_freqs,omitempty"`
+	Sustained    *Sustained `json:"sustained,omitempty"`
 }
 
 // Sustained is the long multi-thread run (full profile) that exposes throttling/oversell.
 type Sustained struct {
-	Workload  string   `json:"workload"`
-	Seconds   float64  `json:"seconds"`
-	FirstRate float64  `json:"first_rate"` // first 10 s
-	LastRate  float64  `json:"last_rate"`  // last 20 s
-	DropPct   float64  `json:"drop_pct"`
-	CV        float64  `json:"cv_pct"`
-	StealAvg  float64  `json:"steal_avg_pct"`
-	StealMax  float64  `json:"steal_max_pct"`
-	MHzFirst  float64  `json:"mhz_first,omitempty"`
-	MHzLast   float64  `json:"mhz_last,omitempty"`
-	Samples   []Sample `json:"samples"`
+	Workload    string   `json:"workload"`
+	Seconds     float64  `json:"seconds"`
+	FirstRate   float64  `json:"first_rate"` // first 10 s
+	LastRate    float64  `json:"last_rate"`  // last 20 s
+	DropPct     float64  `json:"drop_pct"`
+	CV          float64  `json:"cv_pct"`
+	StealAvg    float64  `json:"steal_avg_pct"`
+	StealMax    float64  `json:"steal_max_pct"`
+	MHzFirst    float64  `json:"mhz_first,omitempty"`
+	MHzLast     float64  `json:"mhz_last,omitempty"`
+	Samples     []Sample `json:"samples"`
+	coreSamples [][]float64
 }
 
 // reference single-thread rates (one EPYC 7763 KVM vCPU, go1.24, amd64).
@@ -331,8 +338,7 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		res.Single = append(res.Single, Exec(ctx, w, 1, o.SingleDur, step, false, nil))
 	}
 	var mhz []float64
-	var loadSum []float64
-	var loadCnt []int
+	var multiCoreSamples [][]float64
 	for _, w := range Workloads {
 		if ctx.Err() != nil {
 			return res
@@ -346,20 +352,7 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		if r.MHz > 0 {
 			mhz = append(mhz, r.MHz)
 		}
-		if len(r.CoreMHz) > len(loadSum) {
-			ns := make([]float64, len(r.CoreMHz))
-			copy(ns, loadSum)
-			loadSum = ns
-			nc := make([]int, len(r.CoreMHz))
-			copy(nc, loadCnt)
-			loadCnt = nc
-		}
-		for i, f := range r.CoreMHz {
-			if f > 0 {
-				loadSum[i] += f
-				loadCnt[i]++
-			}
-		}
+		multiCoreSamples = append(multiCoreSamples, r.coreSamples...)
 	}
 	res.ScoreSingle = Score(res.Single, false)
 	res.ScoreMulti = Score(res.Multi, false)
@@ -368,29 +361,96 @@ func RunSuite(ctx context.Context, o Options) *Result {
 	}
 	res.StealMax = res.StealPct
 	res.LoadMHz = stats.Round(stats.Mean(mhz), 0)
-	if res.IdleMHz > 0 && res.LoadMHz > 0 {
-		res.FreqDropPct = stats.Round((res.IdleMHz-res.LoadMHz)/res.IdleMHz*100, 1)
-	}
-	ncores := max(len(idlePer), len(loadSum))
-	for i := 0; i < ncores; i++ {
-		var im, lm float64
-		if i < len(idlePer) && idlePer[i] > 0 {
-			im = stats.Round(idlePer[i], 0)
-		}
-		if i < len(loadSum) && loadCnt[i] > 0 {
-			lm = stats.Round(loadSum[i]/float64(loadCnt[i]), 0)
-		}
-		if im > 0 || lm > 0 {
-			res.CoreFreqs = append(res.CoreFreqs, CoreFreq{Core: i, IdleMHz: im, LoadMHz: lm})
-		}
-	}
+	res.CoreFreqs, res.LoadStartMHz, res.LoadEndMHz = computeCoreFreqs(multiCoreSamples, 0, 0)
 	if o.SustainedDur > 0 && ctx.Err() == nil {
 		res.Sustained = RunSustained(ctx, o.SustainedDur, p)
 		if res.Sustained.StealMax > res.StealMax {
 			res.StealMax = res.Sustained.StealMax
 		}
+		if len(res.Sustained.coreSamples) > 0 {
+			firstN := 0
+			for _, x := range res.Sustained.Samples {
+				if x.T <= 10.5 {
+					firstN++
+				}
+			}
+			if firstN == 0 {
+				firstN = min(10, len(res.Sustained.coreSamples))
+			}
+			lastN := min(20, len(res.Sustained.coreSamples))
+			res.CoreFreqs, res.LoadStartMHz, res.LoadEndMHz = computeCoreFreqs(res.Sustained.coreSamples, firstN, lastN)
+		}
+	}
+	if res.LoadStartMHz > 0 && res.LoadEndMHz > 0 {
+		res.FreqDropPct = stats.Round((res.LoadStartMHz-res.LoadEndMHz)/res.LoadStartMHz*100, 1)
 	}
 	return res
+}
+
+// computeCoreFreqs averages per-core MHz across the initial (firstN) and final (lastN) windows of a stress run.
+// When firstN or lastN <= 0, both default to ~25% of samples (min 2 if n >= 4, else 1).
+func computeCoreFreqs(samples [][]float64, firstN, lastN int) (freqs []CoreFreq, avgStart, avgEnd float64) {
+	n := len(samples)
+	if n == 0 {
+		return nil, 0, 0
+	}
+	if firstN <= 0 || lastN <= 0 {
+		win := n / 4
+		if n >= 4 && win < 2 {
+			win = 2
+		}
+		if win < 1 {
+			win = 1
+		}
+		if firstN <= 0 {
+			firstN = win
+		}
+		if lastN <= 0 {
+			lastN = win
+		}
+	}
+	if firstN > n {
+		firstN = n
+	}
+	if lastN > n {
+		lastN = n
+	}
+	ncores := 0
+	for _, s := range samples {
+		if len(s) > ncores {
+			ncores = len(s)
+		}
+	}
+	var starts, ends []float64
+	for c := 0; c < ncores; c++ {
+		var sSum, eSum float64
+		var sCnt, eCnt int
+		for i := 0; i < firstN; i++ {
+			if c < len(samples[i]) && samples[i][c] > 0 {
+				sSum += samples[i][c]
+				sCnt++
+			}
+		}
+		for i := n - lastN; i < n; i++ {
+			if c < len(samples[i]) && samples[i][c] > 0 {
+				eSum += samples[i][c]
+				eCnt++
+			}
+		}
+		var sm, em float64
+		if sCnt > 0 {
+			sm = stats.Round(sSum/float64(sCnt), 0)
+			starts = append(starts, sm)
+		}
+		if eCnt > 0 {
+			em = stats.Round(eSum/float64(eCnt), 0)
+			ends = append(ends, em)
+		}
+		if sm > 0 || em > 0 {
+			freqs = append(freqs, CoreFreq{Core: c, StartMHz: sm, EndMHz: em})
+		}
+	}
+	return freqs, stats.Round(stats.Mean(starts), 0), stats.Round(stats.Mean(ends), 0)
 }
 
 // RunSustained loads all threads with the primes kernel and records a 1 s curve.
@@ -407,7 +467,7 @@ func RunSustained(ctx context.Context, d time.Duration, p func(string)) *Sustain
 
 // Summarize computes throttling indicators from a sampled run.
 func Summarize(r Run) *Sustained {
-	s := &Sustained{Workload: r.Workload, Seconds: r.Seconds, Samples: r.Samples}
+	s := &Sustained{Workload: r.Workload, Seconds: r.Seconds, Samples: r.Samples, coreSamples: r.coreSamples}
 	var first, last, all, steal, mf, ml []float64
 	n := len(r.Samples)
 	for i, x := range r.Samples {

@@ -368,36 +368,50 @@ func (r *Report) cpuBox(w int, verbose bool) string {
 		t.Rows = append(t.Rows, row)
 	}
 	showPerCore := len(c.CoreFreqs) > 0 && (len(c.CoreFreqs) <= 16 || verbose)
-	if !showPerCore && c.IdleMHz > 0 && c.LoadMHz > 0 {
-		t.Note = fmt.Sprintf("frequency %.0f → %.0f MHz under load", c.IdleMHz, c.LoadMHz)
+	if !showPerCore {
+		if c.LoadStartMHz > 0 && c.LoadEndMHz > 0 {
+			t.Note = fmt.Sprintf("frequency %.0f → %.0f MHz (%s)", c.LoadStartMHz, c.LoadEndMHz, freqDropLabel(c.FreqDropPct))
+		} else if c.IdleMHz > 0 && c.LoadMHz > 0 {
+			t.Note = fmt.Sprintf("frequency %.0f → %.0f MHz under load", c.IdleMHz, c.LoadMHz)
+		}
 		if len(c.CoreFreqs) > 16 {
-			t.Note += fmt.Sprintf(" · %d cores (--verbose for per-core)", len(c.CoreFreqs))
+			if t.Note != "" {
+				t.Note += " · "
+			}
+			t.Note += fmt.Sprintf("%d cores (--verbose for per-core)", len(c.CoreFreqs))
 		}
 	}
 	body = append(body, "")
 	body = append(body, grid(t, iw)...)
 	if showPerCore {
 		body = append(body, "")
-		body = append(body, coreFreqLines(c.CoreFreqs, iw)...)
+		body = append(body, coreFreqLines(c.CoreFreqs, c.LoadStartMHz, c.LoadEndMHz, c.FreqDropPct, iw)...)
 	}
 	body = append(body, reasons(b)...)
 	return ui.Box(title("◆", "CPU", "oversell & performance"), r.badge("CPU"), body, w)
 }
 
-func coreFreqLines(fs []cpubench.CoreFreq, iw int) []string {
+func freqDropLabel(drop float64) string {
+	if drop >= 3 {
+		return fmt.Sprintf("−%.1f%% drop", drop)
+	}
+	return "stable"
+}
+
+func coreFreqLines(fs []cpubench.CoreFreq, avgStart, avgEnd, dropPct float64, iw int) []string {
 	if len(fs) == 0 {
 		return nil
 	}
-	labW, idleW, loadW := 3, 4, 4
+	labW, startW, endW := 3, 4, 4
 	for _, cf := range fs {
 		if l := len(fmt.Sprintf("c%d:", cf.Core)); l > labW {
 			labW = l
 		}
-		if cf.IdleMHz >= 10000 {
-			idleW = 5
+		if cf.StartMHz >= 10000 {
+			startW = 5
 		}
-		if cf.LoadMHz >= 10000 {
-			loadW = 5
+		if cf.EndMHz >= 10000 {
+			endW = 5
 		}
 	}
 	fmtVal := func(v float64, width int) string {
@@ -410,7 +424,17 @@ func coreFreqLines(fs []cpubench.CoreFreq, iw int) []string {
 	cellW := 0
 	for i, cf := range fs {
 		lab := fmt.Sprintf("%-*s", labW, fmt.Sprintf("c%d:", cf.Core))
-		cell := ui.Key(lab) + " " + ui.Text(fmtVal(cf.IdleMHz, idleW)) + ui.Dim(" -> ") + ui.Value(fmtVal(cf.LoadMHz, loadW))
+		endStr := fmtVal(cf.EndMHz, endW)
+		styledEnd := ui.Value(endStr)
+		if cf.StartMHz > 0 && cf.EndMHz > 0 {
+			d := (cf.StartMHz - cf.EndMHz) / cf.StartMHz * 100
+			if d >= 10 {
+				styledEnd = ui.Red(endStr)
+			} else if d >= 3 {
+				styledEnd = ui.Yellow(endStr)
+			}
+		}
+		cell := ui.Key(lab) + " " + ui.Text(fmtVal(cf.StartMHz, startW)) + ui.Dim(" -> ") + styledEnd
 		cells[i] = cell
 		if l := ui.VisibleLen(cell); l > cellW {
 			cellW = l
@@ -430,7 +454,21 @@ func coreFreqLines(fs []cpubench.CoreFreq, iw int) []string {
 		}
 	}
 	sep := strings.Repeat(" ", gap)
-	out := []string{ui.Truncate(ui.Dim("frequency (MHz, idle -> load)"), iw)}
+	hdr := ui.Dim("frequency (MHz, stress start -> end)")
+	if avgStart > 0 && avgEnd > 0 {
+		lbl := freqDropLabel(dropPct)
+		var styledLbl string
+		switch {
+		case dropPct >= 10:
+			styledLbl = ui.Red(lbl)
+		case dropPct >= 3:
+			styledLbl = ui.Yellow(lbl)
+		default:
+			styledLbl = ui.Green(lbl)
+		}
+		hdr = ui.Dim(fmt.Sprintf("frequency (MHz, stress start -> end · avg %.0f -> %.0f, ", avgStart, avgEnd)) + styledLbl + ui.Dim(")")
+	}
+	out := []string{ui.Truncate(hdr, iw)}
 	for i := 0; i < len(cells); i += cols {
 		var row strings.Builder
 		row.WriteString("  ")

@@ -245,22 +245,24 @@ func (r *Report) Tables() []Table {
 			t.Rows = append(t.Rows, row)
 		}
 		note := fmt.Sprintf("score %0.f single / %0.f multi (1000 = one EPYC Milan vCPU) · max steal %.2f%%", c.ScoreSingle, c.ScoreMulti, c.StealMax)
-		if c.IdleMHz > 0 && c.LoadMHz > 0 {
+		if c.LoadStartMHz > 0 && c.LoadEndMHz > 0 {
+			note += fmt.Sprintf(" · freq %.0f→%.0f MHz (%s)", c.LoadStartMHz, c.LoadEndMHz, freqDropLabel(c.FreqDropPct))
+		} else if c.IdleMHz > 0 && c.LoadMHz > 0 {
 			note += fmt.Sprintf(" · freq %.0f→%.0f MHz under load", c.IdleMHz, c.LoadMHz)
 		}
 		t.Note = note
 		ts = append(ts, t)
 		if len(c.CoreFreqs) > 0 {
-			ft := Table{Title: "CPU · frequency (MHz, idle -> load)", Headers: []string{"core", "idle", "load"}, Right: map[int]bool{1: true, 2: true}}
+			ft := Table{Title: "CPU · frequency (MHz, stress start -> end)", Headers: []string{"core", "start", "end"}, Right: map[int]bool{1: true, 2: true}}
 			for _, cf := range c.CoreFreqs {
-				im, lm := "—", "—"
-				if cf.IdleMHz > 0 {
-					im = f0(cf.IdleMHz)
+				sm, em := "—", "—"
+				if cf.StartMHz > 0 {
+					sm = f0(cf.StartMHz)
 				}
-				if cf.LoadMHz > 0 {
-					lm = f0(cf.LoadMHz)
+				if cf.EndMHz > 0 {
+					em = f0(cf.EndMHz)
 				}
-				ft.Rows = append(ft.Rows, []string{fmt.Sprintf("c%d", cf.Core), im, lm})
+				ft.Rows = append(ft.Rows, []string{fmt.Sprintf("c%d", cf.Core), sm, em})
 			}
 			ts = append(ts, ft)
 		}

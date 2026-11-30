@@ -49,3 +49,23 @@ func TestSummarizeDrop(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestComputeCoreFreqs(t *testing.T) {
+	samples := [][]float64{
+		{4500, 4400},
+		{4500, 4400},
+		{4300, 4200},
+		{4100, 4000},
+		{3900, 3800},
+		{3900, 3800},
+		{3800, 3700},
+		{3800, 3700},
+	}
+	freqs, avgStart, avgEnd := computeCoreFreqs(samples, 0, 0)
+	if len(freqs) != 2 || freqs[0].StartMHz != 4500 || freqs[0].EndMHz != 3800 || freqs[1].StartMHz != 4400 || freqs[1].EndMHz != 3700 {
+		t.Fatalf("freqs=%+v", freqs)
+	}
+	if avgStart != 4450 || avgEnd != 3750 {
+		t.Fatalf("avg start=%v end=%v", avgStart, avgEnd)
+	}
+}

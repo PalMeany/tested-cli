@@ -23,12 +23,12 @@ func fixture() *Report {
 		RAMBytes: 8 << 30, RAMAvailable: 6 << 30, SwapBytes: 2 << 30, DiskBytes: 80 << 30, DiskFree: 61 << 30, Virt: "KVM", VirtDetail: "QEMU Standard PC",
 		TCPCC: "bbr", Qdisc: "fq", IPv4: true, UptimeSec: 86400 * 3, LoadAvg: "0.10 0.05 0.01"}
 	r.CPU = &cpubench.Result{Threads: 4, ScoreSingle: 1080, ScoreMulti: 3900, Scaling: 90, StealMax: 4.2,
-		IdleMHz: 2200, LoadMHz: 4310,
+		IdleMHz: 2200, LoadMHz: 4100, LoadStartMHz: 4310, LoadEndMHz: 3905, FreqDropPct: 9.4,
 		CoreFreqs: []cpubench.CoreFreq{
-			{Core: 0, IdleMHz: 2202, LoadMHz: 4311},
-			{Core: 1, IdleMHz: 2210, LoadMHz: 4315},
-			{Core: 2, IdleMHz: 2198, LoadMHz: 4305},
-			{Core: 3, IdleMHz: 2205, LoadMHz: 4310},
+			{Core: 0, StartMHz: 4311, EndMHz: 3910},
+			{Core: 1, StartMHz: 4315, EndMHz: 3900},
+			{Core: 2, StartMHz: 4305, EndMHz: 3905},
+			{Core: 3, StartMHz: 4310, EndMHz: 3905},
 		},
 		Single:    []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 1100}},
 		Multi:     []cpubench.Run{{Workload: "sha256", Unit: "MB/s", Rate: 4000, StealPct: 4.2, CV: 3}},
@@ -107,7 +107,7 @@ func TestPrettyContent(t *testing.T) {
 	plain := ui.Strip(out)
 	for _, want := range []string{
 		"tested-cli", "v0.2.0", "╭─ ▸ Host", "EPYC", "8.0 GiB", "Swap", "2.0 GiB", "80.0 GiB", "203.0.113.7", "Frankfurt, DE", "AS64500", "Debian", "KVM",
-		"◆ CPU", "frequency (MHz, idle -> load)", "c0:", "2202 -> 4311", "▰", "▱", "✓", "⚠", "✗", "◷ Long run", "⊘ DPI", "tcp16-freeze",
+		"◆ CPU", "frequency (MHz, stress start -> end", "c0:", "4311 -> 3910", "−9.4% drop", "▰", "▱", "✓", "⚠", "✗", "◷ Long run", "⊘ DPI", "tcp16-freeze",
 		"Frankfurt", "fra-x", "▁", "HTTP 429", "100%", "Google (DE)", "Netflix (NL)", "ChatGPT", "barracuda", "Kinetio DTIH", "scanner×4", "★ Verdict", "████", "JSON report  r.json",
 	} {
 		if !strings.Contains(plain, want) {
@@ -194,14 +194,14 @@ func TestPerCoreFreqVerboseThreshold(t *testing.T) {
 	r := fixture()
 	r.CPU.CoreFreqs = nil
 	for i := 0; i < 32; i++ {
-		r.CPU.CoreFreqs = append(r.CPU.CoreFreqs, cpubench.CoreFreq{Core: i, IdleMHz: 2200, LoadMHz: 4300})
+		r.CPU.CoreFreqs = append(r.CPU.CoreFreqs, cpubench.CoreFreq{Core: i, StartMHz: 4300, EndMHz: 3900})
 	}
 	normal := r.PrettyVerbose(96, false, "cpu")
 	if strings.Contains(normal, "c31:") || !strings.Contains(normal, "--verbose for per-core") {
 		t.Fatalf("32 cores without verbose should collapse:\n%s", normal)
 	}
 	verbose := r.PrettyVerbose(96, true, "cpu")
-	if !strings.Contains(verbose, "c31:") || !strings.Contains(verbose, "frequency (MHz, idle -> load)") {
+	if !strings.Contains(verbose, "c31:") || !strings.Contains(verbose, "frequency (MHz, stress start -> end") {
 		t.Fatalf("32 cores with verbose should expand:\n%s", verbose)
 	}
 }
