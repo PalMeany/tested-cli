@@ -86,23 +86,37 @@ func down(g string) string {
 }
 
 // GradeCPU grades steal, multi-core scaling and sustained drop.
-// A needs: steal < 1%, scaling ≥ 85% of the thread count, sustained drop < 6%.
+// A needs: steal avg < 1% (peak < 5%), scaling ≥ 85% of the thread count, sustained drop < 6%.
 func GradeCPU(c *cpubench.Result) Badge {
 	b := Badge{Area: "CPU"}
-	steal := c.StealMax
+	avg := c.StealAvg
+	peak := c.StealMax
 	g := "A"
 	switch {
-	case steal >= 15:
+	case avg >= 15:
 		g = "F"
-	case steal >= 8:
+	case avg >= 8:
 		g = "D"
-	case steal >= 3:
+	case avg >= 3:
 		g = "C"
-	case steal >= 1:
+	case avg >= 1:
 		g = "B"
 	}
-	if steal >= 1 {
-		b.Reasons = append(b.Reasons, fmt.Sprintf("steal %.1f%% (<1%% for A) → %s", steal, g))
+	if avg >= 1 {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("steal avg %.1f%% (<1%% for A) → %s", avg, g))
+	}
+	pg := ""
+	switch {
+	case peak >= 20:
+		pg = "D"
+	case peak >= 10:
+		pg = "C"
+	case peak >= 5:
+		pg = "B"
+	}
+	if pg != "" {
+		g = Worst(g, pg)
+		b.Reasons = append(b.Reasons, fmt.Sprintf("steal peak %.1f%% (<5%% for A) → %s", peak, pg))
 	}
 	if c.Threads > 1 && c.Scaling > 0 {
 		sg := ""
@@ -135,7 +149,11 @@ func GradeCPU(c *cpubench.Result) Badge {
 		}
 	}
 	b.Grade = g
-	b.Summary = fmt.Sprintf("%.0f/%.0f pts · steal %.1f%%", c.ScoreSingle, c.ScoreMulti, steal)
+	if peak > avg {
+		b.Summary = fmt.Sprintf("%.0f/%.0f pts · steal %.1f%% (peak %.1f%%)", c.ScoreSingle, c.ScoreMulti, avg, peak)
+	} else {
+		b.Summary = fmt.Sprintf("%.0f/%.0f pts · steal %.1f%%", c.ScoreSingle, c.ScoreMulti, avg)
+	}
 	return b
 }
 

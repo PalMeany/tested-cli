@@ -22,7 +22,7 @@ func fixture() *Report {
 		CPUModel: "AMD EPYC 7763 64-Core Processor With A Very Long Marketing Name", Cores: 4, Threads: 4, MaxMHz: 3500,
 		RAMBytes: 8 << 30, RAMAvailable: 6 << 30, SwapBytes: 2 << 30, DiskBytes: 80 << 30, DiskFree: 61 << 30, Virt: "KVM", VirtDetail: "QEMU Standard PC",
 		TCPCC: "bbr", Qdisc: "fq", IPv4: true, UptimeSec: 86400 * 3, LoadAvg: "0.10 0.05 0.01"}
-	r.CPU = &cpubench.Result{Threads: 4, ScoreSingle: 1080, ScoreMulti: 3900, Scaling: 90, StealMax: 4.2,
+	r.CPU = &cpubench.Result{Threads: 4, ScoreSingle: 1080, ScoreMulti: 3900, Scaling: 90, StealAvg: 4.2, StealMax: 4.2,
 		IdleMHz: 2200, LoadMHz: 4100, LoadStartMHz: 4310, LoadEndMHz: 3905, FreqDropPct: 9.4,
 		CoreFreqs: []cpubench.CoreFreq{
 			{Core: 0, StartMHz: 4311, EndMHz: 3910},

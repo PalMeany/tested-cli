@@ -256,8 +256,9 @@ type Result struct {
 	ScoreSingle  float64    `json:"score_single"` // ~1000 = reference core (EPYC Milan @ ~2.5-3.5 GHz)
 	ScoreMulti   float64    `json:"score_multi"`
 	Scaling      float64    `json:"scaling_pct"` // multi / (single*threads)
-	StealPct     float64    `json:"steal_pct"`   // max steal over multi-thread phases
-	StealMax     float64    `json:"steal_max_pct"`
+	StealPct     float64    `json:"steal_pct"`     // max steal over multi-thread phases
+	StealAvg     float64    `json:"steal_avg_pct"` // duration-weighted avg steal across multi-thread + sustained
+	StealMax     float64    `json:"steal_max_pct"` // peak steal across multi-thread + sustained samples
 	IdleMHz      float64    `json:"idle_mhz,omitempty"`
 	LoadMHz      float64    `json:"load_mhz,omitempty"`
 	LoadStartMHz float64    `json:"load_start_mhz,omitempty"`
@@ -339,6 +340,7 @@ func RunSuite(ctx context.Context, o Options) *Result {
 	}
 	var mhz []float64
 	var multiCoreSamples [][]float64
+	var stealWeighted, stealSec float64
 	for _, w := range Workloads {
 		if ctx.Err() != nil {
 			return res
@@ -348,6 +350,10 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		res.Multi = append(res.Multi, r)
 		if r.StealPct > res.StealPct {
 			res.StealPct = r.StealPct
+		}
+		if r.Seconds > 0 {
+			stealWeighted += r.StealPct * r.Seconds
+			stealSec += r.Seconds
 		}
 		if r.MHz > 0 {
 			mhz = append(mhz, r.MHz)
@@ -367,6 +373,10 @@ func RunSuite(ctx context.Context, o Options) *Result {
 		if res.Sustained.StealMax > res.StealMax {
 			res.StealMax = res.Sustained.StealMax
 		}
+		if res.Sustained.Seconds > 0 {
+			stealWeighted += res.Sustained.StealAvg * res.Sustained.Seconds
+			stealSec += res.Sustained.Seconds
+		}
 		if len(res.Sustained.coreSamples) > 0 {
 			firstN := 0
 			for _, x := range res.Sustained.Samples {
@@ -380,6 +390,9 @@ func RunSuite(ctx context.Context, o Options) *Result {
 			lastN := min(20, len(res.Sustained.coreSamples))
 			res.CoreFreqs, res.LoadStartMHz, res.LoadEndMHz = computeCoreFreqs(res.Sustained.coreSamples, firstN, lastN)
 		}
+	}
+	if stealSec > 0 {
+		res.StealAvg = stats.Round(stealWeighted/stealSec, 2)
 	}
 	if res.LoadStartMHz > 0 && res.LoadEndMHz > 0 {
 		res.FreqDropPct = stats.Round((res.LoadStartMHz-res.LoadEndMHz)/res.LoadStartMHz*100, 1)

@@ -24,12 +24,20 @@ func hasReason(b Badge, sub string) bool {
 }
 
 func TestAreaReasons(t *testing.T) {
-	c := GradeCPU(&cpubench.Result{Threads: 4, Scaling: 78, StealMax: 0.2})
-	if c.Grade != "B" || !hasReason(c, "multi-core scaling 78%") || !hasReason(c, "≥85%") {
+	c := GradeCPU(&cpubench.Result{Threads: 4, Scaling: 78, StealAvg: 0.2, StealMax: 1.0})
+	if c.Grade != "B" || !hasReason(c, "multi-core scaling 78%") || !hasReason(c, "≥85%") || hasReason(c, "steal") {
 		t.Fatalf("cpu %+v", c)
 	}
-	c = GradeCPU(&cpubench.Result{Threads: 1, StealMax: 1.4, Sustained: &cpubench.Sustained{Seconds: 60, DropPct: 7}})
-	if c.Grade != "B" || !hasReason(c, "steal 1.4% (<1% for A)") || !hasReason(c, "sustained drop 7%") {
+	c = GradeCPU(&cpubench.Result{Threads: 1, StealAvg: 0.3, StealMax: 1.0})
+	if c.Grade != "A" || len(c.Reasons) != 0 {
+		t.Fatalf("cpu low avg small peak %+v", c)
+	}
+	c = GradeCPU(&cpubench.Result{Threads: 1, StealAvg: 0.2, StealMax: 6.5})
+	if c.Grade != "B" || !hasReason(c, "steal peak 6.5% (<5% for A)") {
+		t.Fatalf("cpu high peak %+v", c)
+	}
+	c = GradeCPU(&cpubench.Result{Threads: 1, StealAvg: 1.4, StealMax: 2.0, Sustained: &cpubench.Sustained{Seconds: 60, DropPct: 7}})
+	if c.Grade != "B" || !hasReason(c, "steal avg 1.4% (<1% for A)") || !hasReason(c, "sustained drop 7%") {
 		t.Fatalf("cpu %+v", c)
 	}
 	d := GradeDisk(&disk.Result{Direct: true, RandRead: &disk.Phase{IOPS: 18200}, RandWrite: &disk.Phase{IOPS: 9000}, SeqWrite: &disk.Phase{MBps: 80}})
@@ -101,14 +109,14 @@ func TestFinalFooterAndVerbose(t *testing.T) {
 		t.Fatalf("footer not under the card:\n%s", out)
 	}
 	box := strings.Join(lines[:bottom+1], "\n")
-	if strings.Contains(box, "tested-cli v0.2.0") || !strings.Contains(box, "↳ steal 4.2%") || !strings.Contains(box, "Overall") {
+	if strings.Contains(box, "tested-cli v0.2.0") || !strings.Contains(box, "↳ steal avg 4.2%") || !strings.Contains(box, "Overall") {
 		t.Fatalf("card:\n%s", box)
 	}
-	if strings.Contains(box, "mean(") || strings.Contains(box, "A: steal <1%") {
+	if strings.Contains(box, "mean(") || strings.Contains(box, "A: steal avg <1%") {
 		t.Fatalf("breakdown without -v:\n%s", box)
 	}
 	v := r.Final(96, nil, true)
-	for _, want := range []string{"mean(CPU", "A: steal <1%", "at most worst+2"} {
+	for _, want := range []string{"mean(CPU", "A: steal avg <1%", "at most worst+2"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("verbose: no %q\n%s", want, v)
 		}

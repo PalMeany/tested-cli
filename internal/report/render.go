@@ -244,7 +244,7 @@ func (r *Report) Tables() []Table {
 			}
 			t.Rows = append(t.Rows, row)
 		}
-		note := fmt.Sprintf("score %0.f single / %0.f multi (1000 = one EPYC Milan vCPU) · max steal %.2f%%", c.ScoreSingle, c.ScoreMulti, c.StealMax)
+		note := fmt.Sprintf("score %0.f single / %0.f multi (1000 = one EPYC Milan vCPU) · steal avg %.2f%% · peak %.2f%%", c.ScoreSingle, c.ScoreMulti, c.StealAvg, c.StealMax)
 		if c.LoadStartMHz > 0 && c.LoadEndMHz > 0 {
 			note += fmt.Sprintf(" · freq %.0f→%.0f MHz (%s)", c.LoadStartMHz, c.LoadEndMHz, freqDropLabel(c.FreqDropPct))
 		} else if c.IdleMHz > 0 && c.LoadMHz > 0 {

@@ -341,14 +341,14 @@ func (r *Report) cpuBox(w int, verbose bool) string {
 		sc := linFrac(c.Scaling, 40, 95)
 		mt = append(mt, metric{"Scaling", sc, fmt.Sprintf("%.0f%%", c.Scaling), ui.LevelOf(sc), "multi ÷ (single × threads)"})
 	}
-	st := 1 - linFrac(c.StealMax, 0, 10)
+	st := 1 - linFrac(c.StealAvg, 0, 10)
 	lv := 2
-	if c.StealMax >= 3 {
+	if c.StealAvg >= 3 || c.StealMax >= 10 {
 		lv = 0
-	} else if c.StealMax >= 1 {
+	} else if c.StealAvg >= 1 || c.StealMax >= 5 {
 		lv = 1
 	}
-	mt = append(mt, metric{"Steal", st, fmt.Sprintf("%.2f%%", c.StealMax), lv, "time taken by neighbours"})
+	mt = append(mt, metric{"Steal", st, fmt.Sprintf("%.2f%%", c.StealAvg), lv, fmt.Sprintf("avg · peak %.2f%%", c.StealMax)})
 	if s := c.Sustained; s != nil {
 		f := 1 - linFrac(s.DropPct, 0, 25)
 		mt = append(mt, metric{"Sustained", f, fmt.Sprintf("−%.1f%%", s.DropPct), ui.LevelOf(f), fmt.Sprintf("%.0fs ", s.Seconds) + ui.SparkGradient(rates(s.Samples), 22)})
