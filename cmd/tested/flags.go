@@ -28,7 +28,7 @@ type options struct {
 var sections = []string{"cpu", "disk", "net", "ip"}
 
 func parseArgs(args []string) (*options, error) {
-	o := &options{profile: "quick", dpi: "auto", color: "auto", theme: "auto", only: map[string]bool{}}
+	o := &options{profile: "quick", dpi: "auto", color: "auto", theme: "auto", hideIP: true, only: map[string]bool{}}
 	profileSet := ""
 	setProfile := func(p string) error {
 		if profileSet != "" && profileSet != p {
@@ -162,6 +162,8 @@ func parseArgs(args []string) (*options, error) {
 			o.dpi = "off"
 		case "hide-ip":
 			o.hideIP = true
+		case "show-ip":
+			o.hideIP = false
 		case "verbose", "v":
 			o.verbose = true
 		default:
@@ -237,7 +239,8 @@ flags:
   --render FILE      re-render a saved --json report in the terminal (combine with --md / --plain)
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
-  --hide-ip          mask the public IP in all outputs
+  --show-ip          show the full public IP (default: masked to /24 IPv4, /48 IPv6)
+  --hide-ip          mask the public IP to /24 (IPv4) and /48 (IPv6) (default)
   -v, --verbose      full grade breakdown and per-core CPU frequencies (for >16 cores)
   --version          print version
 

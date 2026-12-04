@@ -287,6 +287,9 @@ func renderSaved(o *options) int {
 		fmt.Fprintln(os.Stderr, "tested: --render:", err)
 		return 1
 	}
+	if o.hideIP {
+		ipcheck.Mask(r.IP)
+	}
 	if o.jsonOut == "-" {
 		o.jsonOut = "" // nothing new to write; avoid echoing the same file
 	}

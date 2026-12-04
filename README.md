@@ -143,7 +143,8 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 --render FILE                  re-render a saved --json report (add --md, --plain, --color)
 --dir PATH                     where to put the disk test file (default: current dir)
 --dpi | --no-dpi               force / skip DPI probes (default: auto for Russian IPs)
---hide-ip                      mask the public IP in all outputs
+--show-ip                      show full public IP (default: masked to /24 IPv4, /48 IPv6)
+--hide-ip                      mask public IP to /24 (IPv4) and /48 (IPv6) (default)
 -v, --verbose                  full grade breakdown in the verdict
 --version
 ```

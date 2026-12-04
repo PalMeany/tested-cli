@@ -2,7 +2,7 @@ package ipcheck
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"sort"
 	"strings"
 )
@@ -151,7 +151,8 @@ func Score(r *Result) (int, []string) {
 	return s, notes
 }
 
-// Mask hides the host part of the public IPs everywhere in the result.
+// Mask hides the host part of the public IPs everywhere in the result
+// (/24 for IPv4, /48 for IPv6).
 func Mask(r *Result) {
 	if r == nil {
 		return
@@ -159,49 +160,100 @@ func Mask(r *Result) {
 	m4 := MaskIP(r.IPv4)
 	m6 := MaskIP(r.IPv6)
 	rep := func(s string) string {
-		if r.IPv4 != "" {
+		if r.IPv4 != "" && m4 != r.IPv4 {
 			s = strings.ReplaceAll(s, r.IPv4, m4)
 		}
-		if r.IPv6 != "" {
+		if r.IPv6 != "" && m6 != r.IPv6 {
 			s = strings.ReplaceAll(s, r.IPv6, m6)
 		}
 		return s
 	}
 	for i := range r.Geo {
-		r.Geo[i].IP = rep(r.Geo[i].IP)
+		if r.Geo[i].IP != "" {
+			if _, err := netip.ParseAddr(strings.TrimSpace(r.Geo[i].IP)); err == nil {
+				r.Geo[i].IP = MaskIP(r.Geo[i].IP)
+			} else {
+				r.Geo[i].IP = rep(r.Geo[i].IP)
+			}
+		}
 	}
 	for i := range r.Services {
 		r.Services[i].Detail = rep(r.Services[i].Detail)
 	}
 	if r.DTIH != nil {
-		r.DTIH.MatchNetwork = rep(r.DTIH.MatchNetwork)
+		r.DTIH.MatchNetwork = maskNetwork(r.DTIH.MatchNetwork, rep)
 		if r.DTIH.Subnet24 != "" {
-			if ip, _, ok := strings.Cut(r.DTIH.Subnet24, "/"); ok {
-				r.DTIH.Subnet24 = MaskIP(ip) + "/24"
-			}
+			r.DTIH.Subnet24 = maskNetwork(r.DTIH.Subnet24, rep)
 		}
 		for i := range r.DTIH.ASNSample {
-			r.DTIH.ASNSample[i] = rep(r.DTIH.ASNSample[i])
+			r.DTIH.ASNSample[i] = maskNetwork(r.DTIH.ASNSample[i], rep)
 		}
 	}
 	if r.RDNS != "" {
-		r.RDNS = "(hidden)"
+		r.RDNS = maskRDNS(r.RDNS, r.IPv4, r.IPv6)
 	}
 	r.IPv4, r.IPv6 = m4, m6
 }
 
-// MaskIP keeps the /16 of IPv4 and the /32 of IPv6.
+// MaskIP masks an IPv4 address to /24 and an IPv6 address to /48.
 func MaskIP(s string) string {
-	ip := net.ParseIP(s)
-	if ip == nil {
+	addr, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil {
 		return s
 	}
-	if v4 := ip.To4(); v4 != nil {
-		return fmt.Sprintf("%d.%d.*.*", v4[0], v4[1])
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return netip.PrefixFrom(addr, 24).Masked().String()
 	}
-	p := strings.Split(ip.String(), ":")
-	if len(p) >= 2 {
-		return p[0] + ":" + p[1] + ":*"
+	return netip.PrefixFrom(addr, 48).Masked().String()
+}
+
+func maskNetwork(s string, rep func(string) string) string {
+	tr := strings.TrimSpace(s)
+	if tr == "" {
+		return s
 	}
-	return "*"
+	if _, err := netip.ParseAddr(tr); err == nil {
+		return MaskIP(tr)
+	}
+	if p, err := netip.ParsePrefix(tr); err == nil {
+		a := p.Addr().Unmap()
+		if a.Is4() && p.Bits() > 24 {
+			return netip.PrefixFrom(a, 24).Masked().String()
+		}
+		if a.Is6() && p.Bits() > 48 {
+			return netip.PrefixFrom(a, 48).Masked().String()
+		}
+		return p.Masked().String()
+	}
+	return rep(s)
+}
+
+// maskRDNS redacts the host octet of IPv4 if it appears inside the PTR hostname
+// (e.g. ip-81-90-20-65.example.com -> ip-81-90-20-*.example.com).
+func maskRDNS(rdns, ipv4, _ string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipv4))
+	if err != nil {
+		return rdns
+	}
+	addr = addr.Unmap()
+	if !addr.Is4() {
+		return rdns
+	}
+	b := addr.As4()
+	out := rdns
+	for _, sep := range []string{".", "-", "_"} {
+		fwd := fmt.Sprintf("%d%s%d%s%d%s%d", b[0], sep, b[1], sep, b[2], sep, b[3])
+		fwdMask := fmt.Sprintf("%d%s%d%s%d%s*", b[0], sep, b[1], sep, b[2], sep)
+		out = strings.ReplaceAll(out, fwd, fwdMask)
+
+		rev := fmt.Sprintf("%d%s%d%s%d%s%d", b[3], sep, b[2], sep, b[1], sep, b[0])
+		revMask := fmt.Sprintf("*%s%d%s%d%s%d", sep, b[2], sep, b[1], sep, b[0])
+		out = strings.ReplaceAll(out, rev, revMask)
+	}
+	hexFull := fmt.Sprintf("%02x%02x%02x%02x", b[0], b[1], b[2], b[3])
+	hexMask := fmt.Sprintf("%02x%02x%02x**", b[0], b[1], b[2])
+	out = strings.ReplaceAll(out, hexFull, hexMask)
+	out = strings.ReplaceAll(out, strings.ToUpper(hexFull), strings.ToUpper(hexMask))
+	return out
 }

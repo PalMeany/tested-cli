@@ -109,10 +109,36 @@ func TestDigAndTrace(t *testing.T) {
 }
 
 func TestMask(t *testing.T) {
-	r := &Result{IPv4: "81.90.20.19", RDNS: "x.example", Geo: []Geo{{IP: "81.90.20.19"}}, Services: []Service{{Detail: "seen 81.90.20.19"}}}
+	r := &Result{
+		IPv4:     "81.90.20.65",
+		IPv6:     "2a0d:d940:1234:5678::1",
+		RDNS:     "ip-81-90-20-65.alterra.host",
+		Geo:      []Geo{{IP: "81.90.20.65"}, {IP: "2a0d:d940:1234:5678::1"}},
+		Services: []Service{{Detail: "seen 81.90.20.65 and 2a0d:d940:1234:5678::1"}},
+	}
 	Mask(r)
-	if r.IPv4 != "81.90.*.*" || r.Geo[0].IP != "81.90.*.*" || strings.Contains(r.Services[0].Detail, "20.19") || r.RDNS != "(hidden)" {
-		t.Fatalf("%+v", r)
+	if r.IPv4 != "81.90.20.0/24" || r.IPv6 != "2a0d:d940:1234::/48" {
+		t.Fatalf("masked IPs mismatch: v4=%q v6=%q", r.IPv4, r.IPv6)
+	}
+	if r.Geo[0].IP != "81.90.20.0/24" || r.Geo[1].IP != "2a0d:d940:1234::/48" {
+		t.Fatalf("geo IPs mismatch: %+v", r.Geo)
+	}
+	if strings.Contains(r.Services[0].Detail, ".65") || strings.Contains(r.Services[0].Detail, "5678") {
+		t.Fatalf("service detail leaked IP: %q", r.Services[0].Detail)
+	}
+	if r.RDNS != "ip-81-90-20-*.alterra.host" {
+		t.Fatalf("rDNS mismatch: %q", r.RDNS)
+	}
+	// Non-IP rDNS is preserved as-is.
+	r2 := &Result{IPv4: "81.90.20.65", RDNS: "mail.example.com"}
+	Mask(r2)
+	if r2.RDNS != "mail.example.com" {
+		t.Fatalf("non-IP rDNS changed: %q", r2.RDNS)
+	}
+	// Idempotent when called twice.
+	Mask(r)
+	if r.IPv4 != "81.90.20.0/24" || r.IPv6 != "2a0d:d940:1234::/48" {
+		t.Fatalf("idempotency failed: v4=%q v6=%q", r.IPv4, r.IPv6)
 	}
 }
 
@@ -171,7 +197,7 @@ func TestDTIHParseAndEvaluate(t *testing.T) {
 		t.Fatalf("expected score 75 for DTIH-listed IP, got %d", s)
 	}
 	Mask(r)
-	if strings.Contains(r.DTIH.MatchNetwork, "24.10") || !strings.HasPrefix(r.DTIH.Subnet24, "81.90.*.*") {
+	if r.DTIH.MatchNetwork != "81.90.24.0/24" || r.DTIH.Subnet24 != "81.90.24.0/24" {
 		t.Fatalf("mask failed: %+v", r.DTIH)
 	}
 }

@@ -62,3 +62,18 @@ func TestVerboseFlag(t *testing.T) {
 		t.Fatalf("-V must stay --version")
 	}
 }
+
+func TestIPMaskFlags(t *testing.T) {
+	o, err := parseArgs(nil)
+	if err != nil || !o.hideIP {
+		t.Fatalf("hideIP should default to true: %+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--show-ip"})
+	if err != nil || o.hideIP {
+		t.Fatalf("--show-ip should disable hideIP: %+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"--show-ip", "--hide-ip"})
+	if err != nil || !o.hideIP {
+		t.Fatalf("--hide-ip should re-enable hideIP: %+v %v", o, err)
+	}
+}
