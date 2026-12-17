@@ -183,7 +183,7 @@ func run(o *options) int {
 	}
 	if o.want("disk") {
 		timed("disk", func() {
-			do := disk.Options{Dir: o.dir, TargetBytes: 256 << 20, WriteCap: 6 * time.Second, PhaseDur: 1500 * time.Millisecond,
+			do := disk.Options{Dir: o.dir, TargetBytes: 1 << 30, WriteCap: 10 * time.Second, PhaseDur: 1500 * time.Millisecond,
 				Progress: func(s string) { progress(live, "disk", s) }}
 			if full {
 				do.AdaptiveRAM = r.System.RAMBytes

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 	"unsafe"
@@ -50,9 +51,29 @@ func TestRunRemovesFile(t *testing.T) {
 	if r.SeqWrite == nil || r.RandRead == nil || r.RandRead.IOPS <= 0 || r.RandWrite.IOPS <= 0 {
 		t.Fatalf("%+v", r)
 	}
+	if r.Engine == "" || r.QD != QDRand || r.RandRead.QD != QDRand || r.SeqWrite.QD != QDSeq || r.RandRead.Engine == "" {
+		t.Fatalf("engine/qd not reported: %q %d %+v", r.Engine, r.QD, r.RandRead)
+	}
+	if runtime.GOOS != "linux" && r.Engine != EngineSync {
+		t.Fatalf("non-linux engine %q", r.Engine)
+	}
 	m, _ := filepath.Glob(filepath.Join(dir, ".tested-*"))
 	if len(m) != 0 || cleanup.Pending() != 0 {
 		t.Fatalf("leftover %v", m)
 	}
 	_ = os.Remove
+}
+
+func TestRunSyncEngine(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	t.Setenv("TESTED_DISK_ENGINE", "sync")
+	r := Run(context.Background(), Options{Dir: t.TempDir(), TargetBytes: 64 * mib, WriteCap: 5 * time.Second, PhaseDur: 100 * time.Millisecond})
+	if r.Error != "" {
+		t.Skipf("disk test unavailable here: %s", r.Error)
+	}
+	if r.Engine != EngineSync || r.RandWrite.Engine != EngineSync || r.RandWrite.Workers != QDRand || r.RandWrite.IOPS <= 0 {
+		t.Fatalf("%q %+v", r.Engine, r.RandWrite)
+	}
 }

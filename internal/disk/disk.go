@@ -21,6 +21,13 @@ import (
 const (
 	align = 4096
 	mib   = 1 << 20
+
+	// QDRand is the deep queue for 4K random I/O, QDSeq the queue for 1M sequential I/O.
+	QDRand = 16
+	QDSeq  = 8
+
+	EngineURing = "io_uring"
+	EngineSync  = "sync-threads"
 )
 
 // Phase is one access pattern.
@@ -28,6 +35,8 @@ type Phase struct {
 	Name    string  `json:"name"`
 	Block   int     `json:"block_bytes"`
 	Workers int     `json:"workers"`
+	QD      int     `json:"qd,omitempty"`
+	Engine  string  `json:"engine,omitempty"` // io_uring | sync-threads
 	Seconds float64 `json:"seconds"`
 	Ops     int64   `json:"ops"`
 	IOPS    float64 `json:"iops"`
@@ -45,6 +54,8 @@ type Result struct {
 	FS         string    `json:"fs,omitempty"`
 	Mode       string    `json:"cache_bypass"` // O_DIRECT | F_NOCACHE | O_DSYNC+fadvise | none
 	Direct     bool      `json:"direct"`
+	Engine     string    `json:"engine,omitempty"` // io_uring | sync-threads
+	QD         int       `json:"qd,omitempty"`     // queue depth of the 4K random phases
 	FileBytes  int64     `json:"file_bytes"`
 	FreeBytes  uint64    `json:"free_bytes,omitempty"`
 	SeqWrite   *Phase    `json:"seq_write_1m,omitempty"`
@@ -192,9 +203,19 @@ func Run(ctx context.Context, o Options) *Result {
 	res.Mode = mode
 	res.Direct = mode == "O_DIRECT" || mode == "F_NOCACHE"
 
+	res.Engine, res.QD = EngineSync, QDRand
+	if os.Getenv("TESTED_DISK_ENGINE") != "sync" {
+		if err := probeRing(f); err == nil {
+			res.Engine = EngineURing
+		} else if !errors.Is(err, errNoRingPlatform) {
+			res.Warnings = append(res.Warnings, "io_uring unavailable ("+err.Error()+") — sync threads, IOPS may be CPU-bound")
+		}
+	}
+	ring := res.Engine == EngineURing
+
 	// 1. sequential write = file creation
-	p(fmt.Sprintf("seq write 1M → %d MiB", size/mib))
-	sw, written, curve := seqWrite(ctx, f, size, o.WriteCap, o.Curve, p)
+	p(fmt.Sprintf("seq write 1M QD%d → %d MiB", QDSeq, size/mib))
+	sw, written, curve := seqWrite(ctx, f, size, o.WriteCap, o.Curve, p, ring)
 	f.Close()
 	res.SeqWrite = sw
 	res.FileBytes = written
@@ -217,25 +238,27 @@ func Run(ctx context.Context, o Options) *Result {
 	}
 	defer f.Close()
 
-	if ctx.Err() == nil {
-		p("seq read 1M")
-		res.SeqRead = runPhase(ctx, f, "seq_read_1m", mib, 4, written, o.PhaseDur, false, true)
+	phases := []struct {
+		dst         **Phase
+		label, name string
+		bs, qd      int
+		write, seq  bool
+	}{
+		{&res.SeqRead, "seq read 1M", "seq_read_1m", mib, QDSeq, false, true},
+		{&res.RandRead1, "4K random read", "rand_read_4k_qd1", 4096, 1, false, false},
+		{&res.RandRead, "4K random read", "rand_read_4k_qd16", 4096, QDRand, false, false},
+		{&res.RandWrite1, "4K random write", "rand_write_4k_qd1", 4096, 1, true, false},
+		{&res.RandWrite, "4K random write", "rand_write_4k_qd16", 4096, QDRand, true, false},
 	}
-	if ctx.Err() == nil {
-		p("4K random read QD1")
-		res.RandRead1 = runPhase(ctx, f, "rand_read_4k_qd1", 4096, 1, written, o.PhaseDur, false, false)
-	}
-	if ctx.Err() == nil {
-		p("4K random read QD16")
-		res.RandRead = runPhase(ctx, f, "rand_read_4k_qd16", 4096, 16, written, o.PhaseDur, false, false)
-	}
-	if ctx.Err() == nil {
-		p("4K random write QD1")
-		res.RandWrite1 = runPhase(ctx, f, "rand_write_4k_qd1", 4096, 1, written, o.PhaseDur, true, false)
-	}
-	if ctx.Err() == nil {
-		p("4K random write QD16")
-		res.RandWrite = runPhase(ctx, f, "rand_write_4k_qd16", 4096, 16, written, o.PhaseDur, true, false)
+	for _, ph := range phases {
+		if ctx.Err() != nil {
+			break
+		}
+		p(fmt.Sprintf("%s QD%d", ph.label, ph.qd))
+		*ph.dst = runPhase(ctx, f, ph.name, ph.bs, ph.qd, written, o.PhaseDur, ph.write, ph.seq, ring)
+		if e := (*ph.dst).Engine; ph.qd > 1 && e != res.Engine && res.Engine == EngineURing {
+			res.Warnings = append(res.Warnings, ph.name+" fell back to sync threads")
+		}
 	}
 	return res
 }
@@ -253,41 +276,45 @@ func burstSustained(curve []float64) (float64, float64) {
 	return stats.Round(burst, 1), stats.Round(stats.Mean(tail), 1)
 }
 
-func seqWrite(ctx context.Context, f *os.File, size int64, capDur time.Duration, curve bool, p func(string)) (*Phase, int64, []float64) {
-	buf := alignedBuf(mib, 1)
-	ph := &Phase{Name: "seq_write_1m", Block: mib, Workers: 1}
-	var lats []float64
-	var pts []float64
+// seqWrite creates the test file with 1M sequential writes, QDSeq in flight.
+func seqWrite(ctx context.Context, f *os.File, size int64, capDur time.Duration, curve bool, p func(string), ring bool) (*Phase, int64, []float64) {
+	ph := &Phase{Name: "seq_write_1m", Block: mib, QD: QDSeq}
 	t0 := time.Now()
+	var mu sync.Mutex
+	var pts []float64
+	var done, lastDone int64
 	lastT := t0
-	var lastOff, off int64
-	for off < size {
-		if ctx.Err() != nil || (capDur > 0 && time.Since(t0) > capDur) {
-			break
-		}
-		s := time.Now()
-		n, err := f.WriteAt(buf, off)
-		if err != nil {
-			ph.Error = err.Error()
-			break
-		}
-		lats = append(lats, float64(time.Since(s).Microseconds()))
-		off += int64(n)
+	// tick runs after every completed block (any goroutine): progress + per-second curve.
+	tick := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		done += mib
 		if now := time.Now(); now.Sub(lastT) >= time.Second {
-			mbps := float64(off-lastOff) / 1e6 / now.Sub(lastT).Seconds()
+			mbps := float64(done-lastDone) / 1e6 / now.Sub(lastT).Seconds()
 			if curve {
 				pts = append(pts, stats.Round(mbps, 1))
 			}
-			p(fmt.Sprintf("seq write 1M  %d/%d MiB  %.0f MB/s", off/mib, size/mib, mbps))
-			lastT, lastOff = now, off
+			p(fmt.Sprintf("seq write 1M  %d/%d MiB  %.0f MB/s", done/mib, size/mib, mbps))
+			lastT, lastDone = now, done
 		}
+	}
+	var issued atomic.Int64
+	next := func() (int64, bool) {
+		off := issued.Add(mib) - mib
+		return off, off+mib <= size
+	}
+	stop := func() bool { return ctx.Err() != nil || (capDur > 0 && time.Since(t0) > capDur) }
+	lats, ops, err := ioRun(ph, ring, stop, f, mib, QDSeq, true, next, tick)
+	if err != nil {
+		ph.Error = err.Error()
 	}
 	if err := f.Sync(); err != nil && ph.Error == "" {
 		ph.Error = "fsync: " + err.Error()
 	}
 	el := time.Since(t0)
-	fill(ph, lats, off/int64(mib), el, mib)
-	return ph, off, pts
+	written := ops * mib
+	fill(ph, lats, ops, el, mib)
+	return ph, written, pts
 }
 
 func fill(ph *Phase, lats []float64, ops int64, el time.Duration, bs int) {
@@ -306,38 +333,84 @@ func fill(ph *Phase, lats []float64, ops int64, el time.Duration, bs int) {
 	}
 }
 
-// runPhase runs workers doing bs-sized pread/pwrite for d. Sequential phases stripe 1M blocks.
-func runPhase(ctx context.Context, f *os.File, name string, bs, workers int, fileSize int64, d time.Duration, write, seq bool) *Phase {
-	ph := &Phase{Name: name, Block: bs, Workers: workers}
+// runPhase keeps qd bs-sized reads/writes in flight for d. Sequential phases walk the file in order.
+func runPhase(ctx context.Context, f *os.File, name string, bs, qd int, fileSize int64, d time.Duration, write, seq, ring bool) *Phase {
+	ph := &Phase{Name: name, Block: bs, QD: qd}
 	blocks := fileSize / int64(bs)
 	if blocks < 1 {
 		ph.Error = "file too small"
 		return ph
 	}
-	var stop atomic.Bool
+	var mu sync.Mutex
+	r := rand.New(rand.NewPCG(uint64(qd)+99, 12345))
+	var cur int64
+	next := func() (int64, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		var blk int64
+		if seq {
+			blk = cur % blocks
+			cur++
+		} else {
+			blk = r.Int64N(blocks)
+		}
+		return blk * int64(bs), true
+	}
+	t0 := time.Now()
+	stop := func() bool { return ctx.Err() != nil || time.Since(t0) >= d }
+	lats, ops, err := ioRun(ph, ring, stop, f, bs, qd, write, next, nil)
+	el := time.Since(t0)
+	if write {
+		f.Sync()
+	}
+	fill(ph, lats, ops, el, bs)
+	if err != nil {
+		ph.Error = err.Error()
+	}
+	return ph
+}
+
+// ioRun runs the I/O loop on io_uring when allowed (falling back if the ring cannot be
+// created) or on qd goroutines doing synchronous pread/pwrite, and records the engine.
+func ioRun(ph *Phase, ring bool, stop func() bool, f *os.File, bs, qd int, write bool, next func() (int64, bool), onDone func()) ([]float64, int64, error) {
+	// QD1 stays a plain blocking pread/pwrite: one request has nothing to queue, and the
+	// syscall path is the lowest-latency (and fio "psync") way to measure it.
+	if ring && qd > 1 {
+		lats, ops, err := ringIO(stop, f, bs, qd, write, next, onDone)
+		var se errRingSetup
+		if !errors.As(err, &se) {
+			ph.Engine, ph.Workers = EngineURing, 1
+			return lats, ops, err
+		}
+	}
+	ph.Engine, ph.Workers = EngineSync, qd
+	return syncIO(stop, f, bs, qd, write, next, onDone)
+}
+
+// syncIO: qd goroutines, each with one blocking pread/pwrite in flight.
+func syncIO(stop func() bool, f *os.File, bs, qd int, write bool, next func() (int64, bool), onDone func()) ([]float64, int64, error) {
+	var halt atomic.Bool
 	var ops atomic.Int64
 	var mu sync.Mutex
 	var firstErr error
-	all := make([][]float64, workers)
+	all := make([][]float64, qd)
 	var wg sync.WaitGroup
-	t0 := time.Now()
-	for w := 0; w < workers; w++ {
+	for w := 0; w < qd; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
 			buf := alignedBuf(bs, uint64(w)+7)
-			r := rand.New(rand.NewPCG(uint64(w)+99, 12345))
 			lats := make([]float64, 0, 4096)
-			next := int64(w)
-			for !stop.Load() {
-				var blk int64
-				if seq {
-					blk = next % blocks
-					next += int64(workers)
-				} else {
-					blk = r.Int64N(blocks)
+			for !halt.Load() {
+				if stop() {
+					halt.Store(true)
+					break
 				}
-				off := blk * int64(bs)
+				off, ok := next()
+				if !ok {
+					halt.Store(true)
+					break
+				}
 				s := time.Now()
 				var err error
 				if write {
@@ -351,34 +424,32 @@ func runPhase(ctx context.Context, f *os.File, name string, bs, workers int, fil
 						firstErr = err
 					}
 					mu.Unlock()
-					stop.Store(true)
+					halt.Store(true)
 					break
 				}
 				lats = append(lats, float64(time.Since(s).Nanoseconds())/1000)
 				ops.Add(1)
+				if onDone != nil {
+					onDone()
+				}
 			}
 			all[w] = lats
 		}(w)
 	}
-	select {
-	case <-ctx.Done():
-	case <-time.After(d):
-	}
-	stop.Store(true)
 	wg.Wait()
-	el := time.Since(t0)
-	if write {
-		f.Sync()
-	}
 	var lats []float64
 	for _, l := range all {
 		lats = append(lats, l...)
 	}
-	fill(ph, lats, ops.Load(), el, bs)
-	if firstErr != nil {
-		ph.Error = firstErr.Error()
-	}
-	return ph
+	return lats, ops.Load(), firstErr
 }
 
 var errNoDirect = errors.New("direct I/O unsupported")
+
+var errNoRingPlatform = errors.New("io_uring is Linux-only")
+
+// errRingSetup marks failures to create or use a ring (seccomp, io_uring_disabled, old kernel).
+type errRingSetup struct{ err error }
+
+func (e errRingSetup) Error() string { return e.err.Error() }
+func (e errRingSetup) Unwrap() error { return e.err }

@@ -532,7 +532,7 @@ func (r *Report) diskBox(w int) string {
 		body = metrics(mt, iw)
 	}
 	t := Table{Headers: []string{"test", "IOPS", "MB/s", "p50", "p95", "p99"}, Right: map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true}}
-	for _, p := range [][2]any{{"seq write 1M", d.SeqWrite}, {"seq read 1M ×4", d.SeqRead}, {"4K rand read QD1", d.RandRead1}, {"4K rand read QD16", d.RandRead}, {"4K rand write QD1", d.RandWrite1}, {"4K rand write QD16", d.RandWrite}} {
+	for _, p := range diskRows(d) {
 		ph, _ := p[1].(*diskPhase)
 		if ph == nil {
 			continue
@@ -556,7 +556,7 @@ func (r *Report) diskBox(w int) string {
 		body = append(body, wrapDim(t.Note, iw)...)
 	}
 	body = append(body, reasons(GradeDisk(d))...)
-	sub := fmt.Sprintf("%s · %s · %s · %s file", d.Dir, nz(d.FS, "?"), d.Mode, bytesFmt(uint64(d.FileBytes)))
+	sub := fmt.Sprintf("%s · %s · %s · %s%s file", d.Dir, nz(d.FS, "?"), d.Mode, diskEngine(d), bytesFmt(uint64(d.FileBytes)))
 	return ui.Box(title("▤", "Disk", sub), r.badge("Disk"), body, w)
 }
 
