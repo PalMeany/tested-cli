@@ -37,18 +37,23 @@ done
 name="tested-$os-$arch"
 if [ "$VER" = latest ]; then base="https://github.com/$REPO/releases/latest/download"
 else base="https://github.com/$REPO/releases/download/$VER"; fi
+# github has no IPv6: mirror on tested.netkitty.dev (also used when github is unreachable)
+mirror="https://tested.netkitty.dev/dl/$VER"
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t tested)
 trap 'rm -rf "$tmp"' EXIT
 trap 'rm -rf "$tmp"; exit 130' INT TERM HUP
 
 fetch() {
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 "$1" -o "$2"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 10 --retry 2 "$1" -o "$2"
   elif command -v wget >/dev/null 2>&1; then wget -qO "$2" "$1"
   else say "curl or wget is required"; exit 1; fi
 }
 
-fetch "$base/$name" "$tmp/tested" || { say "failed to download $name"; exit 1; }
+if ! fetch "$base/$name" "$tmp/tested" 2>/dev/null; then
+  base="$mirror"
+  fetch "$base/$name" "$tmp/tested" || { say "failed to download $name"; exit 1; }
+fi
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || { say "failed to download SHA256SUMS"; exit 1; }
 want=$(awk -v n="$name" '$2==n || $2=="*"n {print $1}' "$tmp/SHA256SUMS")
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/tested" | awk '{print $1}')
