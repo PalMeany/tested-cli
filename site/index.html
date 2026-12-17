@@ -68,6 +68,7 @@ a{color:var(--cream);text-decoration:none;border-bottom:1px solid var(--line)}a:
 <dl>
   <dt>system</dt><dd>CPU, ядра/потоки, частоты, RAM/swap, <b>виртуализация</b> (KVM, LXC, OpenVZ, Xen, VMware, bare metal), ядро, ОС, TCP CC, IPv4/IPv6.</dd>
   <dt>cpu</dt><dd>sha256, AES-GCM и решето простых в 1 и N потоков, <b>steal%</b> из /proc/stat во время нагрузки, масштабирование и просадка частоты. В full — 75 с непрерывной нагрузки: кривая ops/s, троттлинг после бёрста.</dd>
+  <dt>mem</dt><dd>Пропускная способность RAM в стиле STREAM — read / write / copy в 1 и N потоков (GB/s и масштабирование) на буфере 512 МиБ (в full 1 ГиБ, не больше 25% свободной памяти), и <b>латентность</b> случайного доступа pointer chasing: L1, L2, L3 и RAM в нс. Перепроданная память видна сразу: мало GB/s на поток и 200+ нс.</dd>
   <dt>disk</dt><dd>O_DIRECT (или O_DSYNC, если ФС не умеет), 4K random read/write QD1 и QD16 — IOPS и задержки p50/p95/p99, seq 1M. В full файл больше RAM и кривая записи: видно, где кончается кэш. Тестовый файл удаляется всегда, даже по Ctrl-C.</dd>
   <dt>net</dt><dd>RTT и потери до Москвы, Петербурга, Франкфурта, Амстердама, Хельсинки, Варшавы, Лондона, США и Сингапура; download/upload в несколько потоков и пинг под нагрузкой — <b>bufferbloat</b>.</dd>
   <dt>ip</dt><dd>ASN, rDNS, сверка гео по нескольким базам, флаги hosting/proxy/VPN, <b>DNSBL</b>, регион и доступность у сервисов. Для российских IP (или с <code>--dpi</code>) — проверка DPI: заморозка TCP на 16–20 КБ к зарубежным хостингам, фильтрация по SNI, рукопожатие MTProto с дата-центрами Telegram.</dd>
@@ -84,12 +85,13 @@ curl -sL long.tested.netkitty.dev | sh -s -- --duration 30m
 <i># установить бинарник в /usr/local/bin</i>
 curl -sL tested.netkitty.dev | sh -s -- --install
 
---quick --full --long --duration 10m --only cpu,disk,net,ip
+--quick --full --long --duration 10m --only cpu,mem,disk,net,ip
 --json [file|-] --md [file|-] --plain --color always|never --dir PATH --dpi --no-dpi --show-ip -v|--verbose</pre>
 
 <h2>Вердикт</h2>
 <pre>Verdict <i>· tested v0.2.1 · quick · 41s</i>
   <b>CPU</b>   <span class="a">A</span>   1180/2290 pts · steal 0.2%
+  <b>Mem</b>   <span class="a">A</span>   18.4 GB/s 1T · 31.5 GB/s 16T · 105 ns
   <b>Disk</b>  <span class="b">B</span>   38.1k/21.4k IOPS 4K · 1.42 GB/s
           <i>↳ 4K rand read 38.1k IOPS (&lt;50k for A) → B</i>
           <i>↳ 4K rand write 21.4k IOPS (&lt;30k for A) → B</i>

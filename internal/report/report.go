@@ -13,6 +13,7 @@ import (
 	"github.com/PalMeany/tested-cli/internal/disk"
 	"github.com/PalMeany/tested-cli/internal/ipcheck"
 	"github.com/PalMeany/tested-cli/internal/long"
+	"github.com/PalMeany/tested-cli/internal/membench"
 	"github.com/PalMeany/tested-cli/internal/netbench"
 	"github.com/PalMeany/tested-cli/internal/sysinfo"
 )
@@ -38,6 +39,7 @@ type Report struct {
 	Timings       map[string]float64 `json:"timings_sec"`
 	System        *sysinfo.Info      `json:"system,omitempty"`
 	CPU           *cpubench.Result   `json:"cpu,omitempty"`
+	Mem           *membench.Result   `json:"memory,omitempty"`
 	Disk          *disk.Result       `json:"disk,omitempty"`
 	Net           *netbench.Result   `json:"net,omitempty"`
 	IP            *ipcheck.Result    `json:"ip,omitempty"`
@@ -208,6 +210,58 @@ func GradeDisk(d *disk.Result) Badge {
 	return b
 }
 
+// Memory grade thresholds: single-thread read bandwidth (GB/s) and random-access
+// latency on a buffer far bigger than L3 (ns). A modern EPYC/Ryzen VPS reads
+// 15–40 GB/s on one thread with ~80–120 ns latency; an oversold or old host is
+// far below / above that.
+var (
+	memBW  = [4]float64{12, 7, 4, 2}        // A B C D, GB/s (≥)
+	memLat = [4]float64{150, 200, 300, 450} // A B C D, ns (≤)
+)
+
+// GradeMem grades single-thread read bandwidth, RAM latency and multi-thread scaling.
+// A needs: read ≥12 GB/s on one thread, latency ≤150 ns, all threads ≥1.3× one thread (4+ threads).
+func GradeMem(m *membench.Result) Badge {
+	b := Badge{Area: "Mem"}
+	if m.Read == nil || m.Read.Single <= 0 {
+		b.Grade, b.Summary = "?", "not measured"
+		if m.Error != "" {
+			b.Reasons = []string{m.Error}
+		}
+		return b
+	}
+	g := iopsGrade(m.Read.Single, memBW[0], memBW[1], memBW[2], memBW[3])
+	if g != "A" {
+		b.Reasons = append(b.Reasons, fmt.Sprintf("read %.1f GB/s on 1 thread (≥%.0f for A) → %s", m.Read.Single, memBW[0], g))
+	}
+	if ns := m.LatencyNS; ns > 0 {
+		lg := "F"
+		for i, lim := range memLat {
+			if ns <= lim {
+				lg = []string{"A", "B", "C", "D"}[i]
+				break
+			}
+		}
+		if lg != "A" {
+			g = Worst(g, lg)
+			b.Reasons = append(b.Reasons, fmt.Sprintf("RAM latency %.0f ns (≤%.0f for A) → %s", ns, memLat[0], lg))
+		}
+	}
+	if m.Threads >= 4 && m.Read.Scaling > 0 && m.Read.Scaling < 1.3 {
+		g = Worst(g, "B")
+		b.Reasons = append(b.Reasons, fmt.Sprintf("%d threads read only %.2f× one thread — bandwidth capped or shared → B", m.Threads, m.Read.Scaling))
+	}
+	b.Grade = g
+	b.Summary = fmt.Sprintf("%.1f GB/s 1T", m.Read.Single)
+	if m.Read.Multi > 0 {
+		b.Summary += fmt.Sprintf(" · %.1f GB/s %dT", m.Read.Multi, m.Threads)
+	}
+	if m.LatencyNS > 0 {
+		b.Summary += fmt.Sprintf(" · %.0f ns", m.LatencyNS)
+	}
+	return b
+}
+
 func seqMB(d *disk.Result) float64 {
 	if d.SeqRead != nil {
 		return d.SeqRead.MBps
@@ -332,6 +386,9 @@ func (r *Report) Grade() {
 	r.Verdict = nil
 	if r.CPU != nil {
 		r.Verdict = append(r.Verdict, GradeCPU(r.CPU))
+	}
+	if r.Mem != nil {
+		r.Verdict = append(r.Verdict, GradeMem(r.Mem))
 	}
 	if r.Disk != nil {
 		r.Verdict = append(r.Verdict, GradeDisk(r.Disk))

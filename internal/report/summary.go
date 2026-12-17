@@ -97,6 +97,7 @@ func Explain(bs []Badge) Explanation {
 // AreaRules is what each area needs for an A (shown with --verbose).
 var AreaRules = map[string]string{
 	"CPU":  "A: steal avg <1% (peak <5%), multi-core scaling ≥85%, sustained drop <6%",
+	"Mem":  "A: read ≥12 GB/s on 1 thread, RAM latency ≤150 ns, all threads ≥1.3× one thread (B ≥7 GB/s ≤200 ns, C ≥4 GB/s ≤300 ns)",
 	"Disk": "A: 4K rand read ≥50k IOPS, 4K rand write ≥30k IOPS, seq write ≥100 MB/s, no cache cliff",
 	"Net":  "A: download ≥900 Mbps, bufferbloat A, loss <2% to every mirror",
 	"IP":   "A: score ≥90/100 (B ≥75, C ≥60, D ≥40)",
@@ -164,6 +165,14 @@ func (r *Report) Highlights(n int) (pros, cons []string) {
 			pro(7, "Fast cores: %.0f pts single-thread (%.1f× EPYC Milan)", x.ScoreSingle, x.ScoreSingle/1000)
 		case x.ScoreSingle > 0 && x.ScoreSingle < 600:
 			con(6, "Slow cores: %.0f pts single-thread", x.ScoreSingle)
+		}
+	}
+	if m := r.Mem; m != nil && m.Read != nil && m.Read.Single > 0 {
+		switch GradeMem(m).Grade {
+		case "A":
+			pro(5, "Fast RAM: %.1f GB/s read on one thread, %.0f ns latency", m.Read.Single, m.LatencyNS)
+		case "C", "D", "F":
+			con(8, "Slow RAM: %.1f GB/s read on one thread, %.0f ns latency", m.Read.Single, m.LatencyNS)
 		}
 	}
 	if d := r.Disk; d != nil {

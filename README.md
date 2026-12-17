@@ -2,7 +2,7 @@
 
 **tested** is an honest VPS checker in one static Go binary — no fio, sysbench,
 speedtest-cli or iperf3 to download. It answers the questions a provider's spec sheet
-does not: is the CPU oversold, does the disk survive past the RAM cache, how does the
+does not: is the CPU oversold, how fast is the RAM really, does the disk survive past the RAM cache, how does the
 network behave under load, and how "clean" is the IP — which country Google, YouTube,
 ChatGPT, Netflix and others think you are in.
 
@@ -30,6 +30,7 @@ TESTED_VERSION=v0.2.1 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a releas
 |---|---|---|
 | **system** | CPU model, cores/threads/sockets, base/current frequency, flags, RAM/swap, virtualization (KVM, LXC, OpenVZ, Xen, VMware, Hyper-V, bare metal…), kernel, OS, TCP congestion control + qdisc, IPv4/IPv6, uptime, load | same |
 | **cpu** | deterministic pure-Go kernels (sha256, AES-GCM, prime sieve) on 1 and N threads, scaling, **steal %** sampled from `/proc/stat` during the load, frequency before/under load | + 75 s sustained all-core load: ops/s curve, first-10 s vs last-20 s drop (throttling after burst), steal avg/max |
+| **mem** | RAM bandwidth STREAM-style (read / write / copy) on a 512 MiB buffer (≤25% of free RAM) on 1 and N threads, GB/s and scaling; random-access latency by pointer chasing over a random cycle of 64-byte lines: L1 16 KiB, L2 256 KiB, L3 4 MiB and RAM 256 MiB (ns). A: ≥12 GB/s read on one thread and ≤150 ns RAM latency (KVM nested paging adds ~20–30 ns to bare metal) | 1 GiB buffer, longer passes (~10 s) |
 | **disk** | 1 GiB file (capped by free space), `O_DIRECT` (falls back to `O_DSYNC`/fsync where the FS refuses it), real queue depth via `io_uring` on Linux (sync threads elsewhere or when io_uring is blocked; `TESTED_DISK_ENGINE=sync` forces them): seq 1M write/read at QD8, 4K random read/write at QD1 and QD16 — IOPS and p50/p95/p99 latency | file sized past RAM (capped by free space), write curve: burst vs sustained |
 | **net** | TCP-connect RTT/loss/jitter to 19 mirrors, download from the nearest mirror + one in the other macro-region (RU ↔ rest), upload to the nearest sink, **latency under load** (bufferbloat) | one mirror per location both ways, more streams, longer runs |
 | **ip** | ASN/org, rDNS, 7 geolocation databases compared (mismatch detection), hosting/proxy/VPN/Tor flags, 12 DNSBLs, 13 service probes | 8 geo DBs, 24 DNSBLs, 22 service probes |
@@ -101,6 +102,7 @@ prints simple aligned tables without any escape codes or box characters, plus:
 ```
 Verdict · tested v0.2.1 · quick · 25s
   CPU   A   2620/5079 pts · steal 0.3%
+  Mem   A   18.4 GB/s 1T · 31.5 GB/s 16T · 105 ns
   Disk  B   44.2k/48.0k IOPS 4K · 10.09 GB/s
           ↳ 4K rand read 44.2k IOPS (<50k for A) → B
   Net   A   7.82 Gbps↓ 17.20 Gbps↑ · bloat +1 ms
@@ -136,7 +138,7 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 ```
 --quick | --full | --long      profile (quick is the default)
 --duration 10m                 length of the --long phase (implies --long), default 2h
---only cpu,disk,net,ip         run only these sections (system info is always collected)
+--only cpu,mem,disk,net,ip     run only these sections (system info is always collected)
 --json [FILE|-]  --md [FILE|-] reports
 --plain                        plain tables, no boxes/colors/spinner (auto when stdout is not a TTY)
 --color auto|always|never      colors (NO_COLOR is honoured; --no-color = never)

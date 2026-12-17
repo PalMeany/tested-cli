@@ -294,7 +294,7 @@ func wrapDim(s string, w int) []string {
 
 func section(s string) string { return ui.Accent("┄ ") + ui.Key(s) }
 
-// Pretty renders the given sections ("cpu", "disk", "net", "ip", "dpi", "long") as boxes.
+// Pretty renders the given sections ("cpu", "mem", "disk", "net", "ip", "dpi", "long") as boxes.
 func (r *Report) Pretty(w int, keys ...string) string {
 	return r.PrettyVerbose(w, false, keys...)
 }
@@ -307,6 +307,8 @@ func (r *Report) PrettyVerbose(w int, verbose bool, keys ...string) string {
 		switch k {
 		case "cpu":
 			box = r.cpuBox(w, verbose)
+		case "mem":
+			box = r.memBox(w)
 		case "disk":
 			box = r.diskBox(w)
 		case "net":

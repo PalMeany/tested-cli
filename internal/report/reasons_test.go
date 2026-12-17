@@ -9,6 +9,7 @@ import (
 	"github.com/PalMeany/tested-cli/internal/disk"
 	"github.com/PalMeany/tested-cli/internal/ipcheck"
 	"github.com/PalMeany/tested-cli/internal/long"
+	"github.com/PalMeany/tested-cli/internal/membench"
 	"github.com/PalMeany/tested-cli/internal/netbench"
 	"github.com/PalMeany/tested-cli/internal/ui"
 	"github.com/muesli/termenv"
@@ -133,5 +134,20 @@ func TestSummaryReasonsJSON(t *testing.T) {
 	b, _ := json.Marshal(r.Overall)
 	if r.Overall.Grade == "A" || !strings.Contains(string(b), `"reasons":[`) || !strings.Contains(string(b), `"formula":"mean(`) {
 		t.Fatalf("%s", b)
+	}
+}
+
+func TestGradeMem(t *testing.T) {
+	m := &membench.Result{Threads: 2, LatencyNS: 105, Read: &membench.BW{Kernel: "read", Single: 18, Multi: 31, Scaling: 1.7}}
+	if b := GradeMem(m); b.Grade != "A" || len(b.Reasons) != 0 {
+		t.Fatalf("fast RAM: %+v", b)
+	}
+	m = &membench.Result{Threads: 8, LatencyNS: 260, Read: &membench.BW{Kernel: "read", Single: 5, Multi: 5.5, Scaling: 1.1}}
+	b := GradeMem(m)
+	if b.Grade != "C" || len(b.Reasons) != 3 {
+		t.Fatalf("slow RAM: %+v", b)
+	}
+	if b := GradeMem(&membench.Result{Error: "boom"}); b.Grade != "?" {
+		t.Fatalf("error: %+v", b)
 	}
 }

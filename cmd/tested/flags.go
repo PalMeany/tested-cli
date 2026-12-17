@@ -25,7 +25,7 @@ type options struct {
 	verbose  bool // full grade breakdown in the verdict
 }
 
-var sections = []string{"cpu", "disk", "net", "ip"}
+var sections = []string{"cpu", "mem", "disk", "net", "ip"}
 
 func parseArgs(args []string) (*options, error) {
 	o := &options{profile: "quick", dpi: "auto", color: "auto", theme: "auto", hideIP: true, only: map[string]bool{}}
@@ -104,9 +104,11 @@ func parseArgs(args []string) (*options, error) {
 					s = "net"
 				case "storage", "io":
 					s = "disk"
+				case "memory", "ram":
+					s = "mem"
 				}
 				if !contains(sections, s) {
-					return nil, fmt.Errorf("--only: unknown section %q (cpu,disk,net,ip)", s)
+					return nil, fmt.Errorf("--only: unknown section %q (cpu,mem,disk,net,ip)", s)
 				}
 				o.only[s] = true
 			}
@@ -218,18 +220,18 @@ func contains(xs []string, s string) bool {
 
 func (o *options) want(s string) bool { return len(o.only) == 0 || o.only[s] }
 
-const usage = `tested — honest VPS checker: CPU & oversell, disk, network & bufferbloat, IP cleanliness.
+const usage = `tested — honest VPS checker: CPU & oversell, memory, disk, network & bufferbloat, IP cleanliness.
 
 usage: tested [profile] [flags]
 
 profiles:
-  --quick            default, ~30 s: system, CPU, disk, nearest speed tests, IP checks
-  --full             ~3-5 min: sustained CPU, disk beyond RAM cache, full mirror matrix, DPI (auto for RU IPs)
+  --quick            default, ~35 s: system, CPU, memory, disk, nearest speed tests, IP checks
+  --full             ~3-5 min: sustained CPU, 1 GiB memory test, disk beyond RAM cache, full mirror matrix, DPI (auto for RU IPs)
   --long             full + monitoring (default 2h): CPU steal/ops samples and smokeping
   --duration D       length of the --long phase (10m, 2h, 1d); implies --long
 
 flags:
-  --only LIST        run only these sections: cpu,disk,net,ip (system info is always shown)
+  --only LIST        run only these sections: cpu,mem,disk,net,ip (system info is always shown)
   --json [FILE|-]    write the versioned JSON report (schema_version 1); "-" or nothing = stdout
   --md [FILE|-]      write a Markdown report
   --plain            plain text: no boxes, colors or live status line (default when stdout is not a terminal)

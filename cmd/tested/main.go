@@ -18,6 +18,7 @@ import (
 	"github.com/PalMeany/tested-cli/internal/disk"
 	"github.com/PalMeany/tested-cli/internal/ipcheck"
 	"github.com/PalMeany/tested-cli/internal/long"
+	"github.com/PalMeany/tested-cli/internal/membench"
 	"github.com/PalMeany/tested-cli/internal/netbench"
 	"github.com/PalMeany/tested-cli/internal/report"
 	"github.com/PalMeany/tested-cli/internal/stats"
@@ -181,6 +182,17 @@ func run(o *options) int {
 		r.Grade()
 		show("cpu")
 	}
+	if o.want("mem") {
+		timed("mem", func() {
+			free := r.System.RAMAvailable
+			if free == 0 {
+				free = r.System.RAMBytes / 2
+			}
+			r.Mem = membench.Run(ctx, membench.Options{Full: full, FreeBytes: free, Progress: func(s string) { live.Phase("mem", s) }})
+		})
+		r.Grade()
+		show("mem")
+	}
 	if o.want("disk") {
 		timed("disk", func() {
 			do := disk.Options{Dir: o.dir, TargetBytes: 1 << 30, WriteCap: 10 * time.Second, PhaseDur: 1500 * time.Millisecond,
@@ -306,7 +318,7 @@ func renderAll(r *report.Report, width int, verbose bool) string {
 	if ui.Fancy {
 		b.WriteString(report.Header(r.Version, r.Profile, "", width))
 		b.WriteString(r.HostCard(hostGeo(r), width))
-		b.WriteString(r.PrettyVerbose(width, verbose, "cpu", "disk", "net", "ip", "dpi", "long"))
+		b.WriteString(r.PrettyVerbose(width, verbose, "cpu", "mem", "disk", "net", "ip", "dpi", "long"))
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%s %s · profile %s%s\n", ui.Bold("tested"), r.Version, r.Profile, ui.Dim("  · "+app.Repo))
@@ -343,7 +355,7 @@ func progress(l *ui.Live, section, s string) {
 	l.Phase(section, s)
 }
 
-var tablePrefix = map[string][]string{"system": {"System"}, "cpu": {"CPU"}, "disk": {"Disk"}, "net": {"Network"}, "ip": {"IP"}, "dpi": {"DPI"}, "long": {"Long"}}
+var tablePrefix = map[string][]string{"system": {"System"}, "cpu": {"CPU"}, "mem": {"Memory"}, "disk": {"Disk"}, "net": {"Network"}, "ip": {"IP"}, "dpi": {"DPI"}, "long": {"Long"}}
 
 func sectionTables(r *report.Report, keys ...string) []report.Table {
 	var prefixes []string

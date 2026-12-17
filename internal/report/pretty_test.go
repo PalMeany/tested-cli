@@ -10,6 +10,7 @@ import (
 	"github.com/PalMeany/tested-cli/internal/disk"
 	"github.com/PalMeany/tested-cli/internal/ipcheck"
 	"github.com/PalMeany/tested-cli/internal/long"
+	"github.com/PalMeany/tested-cli/internal/membench"
 	"github.com/PalMeany/tested-cli/internal/netbench"
 	"github.com/PalMeany/tested-cli/internal/sysinfo"
 	"github.com/PalMeany/tested-cli/internal/ui"
@@ -54,6 +55,9 @@ func fixture() *Report {
 		DNSBL:    &ipcheck.DNSBL{Checked: 23, Listed: []ipcheck.DNSBLHit{{Zone: "b.barracudacentral.org", Answer: "127.0.0.2", Major: true}}},
 		DTIH:     &ipcheck.DTIH{TotalEntries: 35000, Subnet24: "203.0.113.0/24", Subnet24Hits: 1, Subnet24Types: map[string]int{"scanner": 1}, ASN: 64500, ASNPrefixes: 4, ASNHits: 5, ASNTypes: map[string]int{"scanner": 4, "bruteforce": 1}},
 		DPI:      &ipcheck.DPI{Reason: "flag", Verdict: "tcp16-freeze", Blocked: 1, Total: 2, Probes: []ipcheck.DPIProbe{{Name: "hetzner", Kind: "tcp16", Status: "blocked", Detail: "froze at 16 KB"}, {Name: "google", Kind: "sni", Status: "ok"}}}}
+	r.Mem = &membench.Result{BufferBytes: 512 << 20, Threads: 4, LatencyNS: 104.3,
+		Read: &membench.BW{Kernel: "read", Single: 18.2, Multi: 31.5, Scaling: 1.73, CV: 0.4}, Write: &membench.BW{Kernel: "write", Single: 12.5, Multi: 14.9, Scaling: 1.19},
+		Copy: &membench.BW{Kernel: "copy", Single: 31, Multi: 31, Scaling: 1}, Levels: []membench.Lat{{Bytes: 16 << 10, Label: "L1", NS: 1.1}, {Bytes: 256 << 20, Label: "RAM", NS: 104.3}}}
 	r.Long = &long.Result{Seconds: 3600, CPUCV: 3, StealMax: 1.2, CPU: []long.CPUSample{{Rate: 100}, {Rate: 98}, {Rate: 101}},
 		Targets:   []long.TargetSummary{{ID: "fra-x", City: "Frankfurt", P50: 3, P95: 4, P99: 9, LossPct: 0.1, Spikes: 2}},
 		Intervals: []long.Interval{{From: 0, To: 600, CPUAvg: 100, CPUMin: 97, StealMax: 1, Targets: []long.IntervalTarget{{ID: "fra-x", P50: 3, P95: 4}}}},
@@ -65,7 +69,7 @@ func fixture() *Report {
 
 func fancyAll(r *Report, w int) string {
 	host := &ipcheck.Geo{IP: "203.0.113.7", City: "Frankfurt", Country: "DE", ASN: 64500, Org: "Example Hosting GmbH"}
-	return Header(r.Version, r.Profile, "1h", w) + r.HostCard(host, w) + r.Pretty(w, "cpu", "disk", "net", "ip", "dpi", "long") + r.Final(w, []string{"JSON report  r.json"}, false)
+	return Header(r.Version, r.Profile, "1h", w) + r.HostCard(host, w) + r.Pretty(w, "cpu", "mem", "disk", "net", "ip", "dpi", "long") + r.Final(w, []string{"JSON report  r.json"}, false)
 }
 
 func TestPrettyWidths(t *testing.T) {

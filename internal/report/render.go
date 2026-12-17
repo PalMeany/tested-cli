@@ -278,6 +278,7 @@ func (r *Report) Tables() []Table {
 			))
 		}
 	}
+	ts = append(ts, r.memTables()...)
 	if d := r.Disk; d != nil {
 		t := Table{Title: fmt.Sprintf("Disk · %s (%s) · %s · %s%s file", d.Dir, nz(d.FS, "?"), d.Mode, diskEngine(d), bytesFmt(uint64(d.FileBytes))),
 			Headers: []string{"test", "IOPS", "MB/s", "p50", "p95", "p99"}, Right: map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true}}
