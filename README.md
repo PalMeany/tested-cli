@@ -30,7 +30,7 @@ TESTED_VERSION=v0.2.1 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a releas
 |---|---|---|
 | **system** | CPU model, cores/threads/sockets, base/current frequency, flags, RAM/swap, virtualization (KVM, LXC, OpenVZ, Xen, VMware, Hyper-V, bare metal…), kernel, OS, TCP congestion control + qdisc, IPv4/IPv6, uptime, load | same |
 | **cpu** | deterministic pure-Go kernels (sha256, AES-GCM, prime sieve) on 1 and N threads, scaling, **steal %** sampled from `/proc/stat` during the load, frequency before/under load | + 75 s sustained all-core load: ops/s curve, first-10 s vs last-20 s drop (throttling after burst), steal avg/max |
-| **mem** | RAM bandwidth STREAM-style (read / write / copy) on a 512 MiB buffer (≤25% of free RAM) on 1 and N threads, GB/s and scaling; random-access latency by pointer chasing over a random cycle of 64-byte lines: L1 16 KiB, L2 256 KiB, L3 4 MiB and RAM 256 MiB (ns). A: ≥12 GB/s read on one thread and ≤150 ns RAM latency (KVM nested paging adds ~20–30 ns to bare metal) | 1 GiB buffer, longer passes (~10 s) |
+| **mem** | STREAM-style read / write / copy on a 512 MiB buffer (≤25% of free RAM), 1 thread and all threads, each thread pinned to its own core (`sched_setaffinity`) and working on its own slice that it faulted in itself (NUMA-local), throughput counted over fixed time windows; random-access latency (pointer chasing over a random cycle of 64-byte lines) for L1 16 KiB, L2 256 KiB, L3 4 MiB and RAM 256 MiB with p50/p95/p99; random read / write / mixed 70-30 and 50-50 with 1, 4 and 16 chains in flight (MLP); NUMA node→node matrix (or "1 node"); efficiency vs the theoretical bandwidth from SMBIOS (channels × MT/s × 64 bit, root only, hidden when unknown); **RAM oversell signs** (below) with a touch test on 25% of available RAM. A: ≥12 GB/s read on one thread and ≤150 ns RAM latency (KVM nested paging adds ~20–30 ns to bare metal) | 1 GiB buffer, the whole thread ladder 1, 2, 4, 8 … N with the saturation point, latency under 0/25/50/75/100% background bandwidth load, touch test on 75% of available RAM (~30 s) |
 | **disk** | 1 GiB file (capped by free space), `O_DIRECT` (falls back to `O_DSYNC`/fsync where the FS refuses it), real queue depth via `io_uring` on Linux (sync threads elsewhere or when io_uring is blocked; `TESTED_DISK_ENGINE=sync` forces them): seq 1M write/read at QD8, 4K random read/write at QD1 and QD16 — IOPS and p50/p95/p99 latency | file sized past RAM (capped by free space), write curve: burst vs sustained |
 | **net** | TCP-connect RTT/loss/jitter to 19 mirrors, download from the nearest mirror + one in the other macro-region (RU ↔ rest), upload to the nearest sink, **latency under load** (bufferbloat) | one mirror per location both ways, more streams, longer runs |
 | **ip** | ASN/org, rDNS, 7 geolocation databases compared (mismatch detection), hosting/proxy/VPN/Tor flags, 12 DNSBLs, 13 service probes | 8 geo DBs, 24 DNSBLs, 22 service probes |
@@ -39,6 +39,45 @@ TESTED_VERSION=v0.2.1 sh -c 'curl -sL tested.netkitty.dev | sh'   # pin a releas
 
 The test file is always removed — on normal exit, on error and on Ctrl-C/SIGTERM.
 The first Ctrl-C stops the current step and still prints partial results.
+
+### RAM oversell: how to read it
+
+A provider can sell more RAM than the host has: the hypervisor then takes memory back
+through a balloon driver, swaps guest RAM out on the host, or merges identical pages
+(KSM / transparent page sharing). None of this shows up in `free -m`, so `tested` looks
+for **signs** and says so — it never claims proof. Every signal has an innocent
+explanation on its own; they add up to a score (strong signal 4, medium 2, weak 1, info 0)
+and a level: **no signs** (<2), **some signs** (2–3, caps the Mem grade at B) or
+**strong signs** (≥4, caps it at C). On bare metal the level is `n/a` and the numbers
+are a baseline; on macOS these checks are `n/a`.
+
+| signal | what it means | weight |
+|---|---|---|
+| balloon inflated (`/proc/vmstat` `balloon_inflate − balloon_deflate`) | the host has already taken RAM back from this guest | 4 if ≥5% of RAM, else 2 |
+| balloon driver present (virtio / Hyper-V / VMware / Xen) | the host *can* take RAM back — common and harmless alone | info |
+| free page reporting (virtio-balloon feature) | RAM the guest frees goes back to the host: an overcommit-friendly setup | 1 |
+| `MemTotal` ≥10% below the installed RAM (SMBIOS DIMMs or memory blocks, minus crashkernel) | RAM hidden from the guest, e.g. an inflated balloon that already lowered `MemTotal` | 1, 2 with a balloon |
+| **touch test, re-read**: blocks of already-written RAM that take ≥10× the median and ≥2 ms per MiB | the host had swapped or reclaimed that memory and had to bring it back | 4 if ≥5% of blocks, 2 if ≥1% |
+| re-read bandwidth under half of the normal read bandwidth | the same, spread evenly | 2 |
+| **touch test, first touch** stalls (same rule) | the host had to find RAM for new pages (host reclaim, swap) | 2 if ≥5%, 1 if ≥1% |
+| identical pages rewrite ≥2.5× slower than unique pages | the host merged them (KSM/TPS) and every write is a copy-on-write fault | 2 if ≥5×, else 1 |
+| CPU steal during the touch test | the host is busy (CPU oversell; supporting evidence only) | 2 if ≥15%, 1 if ≥5% |
+
+The touch test maps 64 MiB chunks and writes one word per 64-byte line (unique content per
+page, so nothing can be deduplicated), timing every 1 MiB block; then reads everything
+back in the same order (oldest first: what a host would swap out first). The report shows
+first-touch and re-read GB/s, p50/p99/max per MiB and **"~X% of the touched memory answered
+slowly"** — a rough estimate of the share of RAM that is not really resident on the host.
+Host page sharing needs time (ksmd scans slowly), so the identical-pages check mostly
+catches pages that were already shared; `--long` waits longer.
+
+Safety: the touch test fills at most 25% (quick) / 75% (full) of `MemAvailable` — or of the
+cgroup headroom (`memory.max`/`memory.high` minus usage) when that is smaller — and
+re-checks before every chunk that at least max(256 MiB, 5% of RAM) stays available; it
+stops at once if the guest starts swapping, sets its own `oom_score_adj` to 1000 so the
+OOM killer would pick `tested` and not your services, and unmaps everything immediately.
+`--mem-max-pct N` changes the share (0 skips the touch test). If the guest itself swapped
+or evicted its page cache during the test, slow blocks are reported but not blamed on the host.
 
 ### Mirrors
 
@@ -144,6 +183,7 @@ CPU score: 1000 points ≈ one AMD EPYC Milan vCPU on the same kernels.
 --color auto|always|never      colors (NO_COLOR is honoured; --no-color = never)
 --render FILE                  re-render a saved --json report (add --md, --plain, --color)
 --dir PATH                     where to put the disk test file (default: current dir)
+--mem-max-pct N                RAM oversell touch test: at most N% of available RAM (25 quick, 75 full; 0 = skip)
 --dpi | --no-dpi               force / skip DPI probes (default: auto for Russian IPs)
 --show-ip                      show full public IP (default: masked to /24 IPv4, /48 IPv6)
 --hide-ip                      mask public IP to /24 (IPv4) and /48 (IPv6) (default)

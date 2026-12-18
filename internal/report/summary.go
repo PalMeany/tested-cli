@@ -97,7 +97,7 @@ func Explain(bs []Badge) Explanation {
 // AreaRules is what each area needs for an A (shown with --verbose).
 var AreaRules = map[string]string{
 	"CPU":  "A: steal avg <1% (peak <5%), multi-core scaling ≥85%, sustained drop <6%",
-	"Mem":  "A: read ≥12 GB/s on 1 thread, RAM latency ≤150 ns, all threads ≥1.3× one thread (B ≥7 GB/s ≤200 ns, C ≥4 GB/s ≤300 ns)",
+	"Mem":  "A: read ≥12 GB/s on 1 thread, RAM latency ≤150 ns, best thread count ≥1.3× one thread, no RAM oversell signs (B ≥7 GB/s ≤200 ns or some signs, C ≥4 GB/s ≤300 ns or strong signs)",
 	"Disk": "A: 4K rand read ≥50k IOPS, 4K rand write ≥30k IOPS, seq write ≥100 MB/s, no cache cliff",
 	"Net":  "A: download ≥900 Mbps, bufferbloat A, loss <2% to every mirror",
 	"IP":   "A: score ≥90/100 (B ≥75, C ≥60, D ≥40)",
@@ -172,7 +172,28 @@ func (r *Report) Highlights(n int) (pros, cons []string) {
 		case "A":
 			pro(5, "Fast RAM: %.1f GB/s read on one thread, %.0f ns latency", m.Read.Single, m.LatencyNS)
 		case "C", "D", "F":
-			con(8, "Slow RAM: %.1f GB/s read on one thread, %.0f ns latency", m.Read.Single, m.LatencyNS)
+			if m.Read.Single < memBW[1] || m.LatencyNS > memLat[1] {
+				con(8, "Slow RAM: %.1f GB/s read on one thread, %.0f ns latency", m.Read.Single, m.LatencyNS)
+			}
+		}
+	}
+	if m := r.Mem; m != nil && m.Oversell != nil {
+		o := m.Oversell
+		switch o.Level {
+		case "strong", "signs":
+			w := 7.0
+			if o.Level == "strong" {
+				w = 9
+			}
+			if o.Touch != nil && o.SlowPct > 0 {
+				con(w, "RAM oversell: %s (~%.1f%% of touched memory answered slowly)", o.Label(), o.SlowPct)
+			} else {
+				con(w, "RAM oversell: %s", o.Label())
+			}
+		case "none":
+			if o.Touch != nil {
+				pro(3, "No signs of RAM oversell (%s touched, %.1f%% slow)", bytesFmt(uint64(o.Touch.Bytes)), o.SlowPct)
+			}
 		}
 	}
 	if d := r.Disk; d != nil {

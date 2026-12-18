@@ -57,7 +57,18 @@ func fixture() *Report {
 		DPI:      &ipcheck.DPI{Reason: "flag", Verdict: "tcp16-freeze", Blocked: 1, Total: 2, Probes: []ipcheck.DPIProbe{{Name: "hetzner", Kind: "tcp16", Status: "blocked", Detail: "froze at 16 KB"}, {Name: "google", Kind: "sni", Status: "ok"}}}}
 	r.Mem = &membench.Result{BufferBytes: 512 << 20, Threads: 4, LatencyNS: 104.3,
 		Read: &membench.BW{Kernel: "read", Single: 18.2, Multi: 31.5, Scaling: 1.73, CV: 0.4}, Write: &membench.BW{Kernel: "write", Single: 12.5, Multi: 14.9, Scaling: 1.19},
-		Copy: &membench.BW{Kernel: "copy", Single: 31, Multi: 31, Scaling: 1}, Levels: []membench.Lat{{Bytes: 16 << 10, Label: "L1", NS: 1.1}, {Bytes: 256 << 20, Label: "RAM", NS: 104.3}}}
+		Copy: &membench.BW{Kernel: "copy", Single: 31, Multi: 31, Scaling: 1}, Levels: []membench.Lat{{Bytes: 16 << 10, Label: "L1", NS: 1.1}, {Bytes: 256 << 20, Label: "RAM", NS: 104.3}},
+		Pinned: true, Ladder: []membench.Step{{Threads: 1, Read: 18.2, Write: 12.5, Copy: 31}, {Threads: 2, Read: 30, Write: 14.9, Copy: 33}, {Threads: 4, Read: 31.5, Write: 14.9, Copy: 31}},
+		LatDist: &membench.Dist{P50: 99, P95: 120, P99: 131, Batch: 16},
+		Loaded:  []membench.Loaded{{LoadPct: 0, Dist: membench.Dist{P50: 99, P95: 120, P99: 131}}, {LoadPct: 100, LoadGBps: 28, Dist: membench.Dist{P50: 140, P95: 180, P99: 220}}},
+		Random:  []membench.Random{{Mode: "read", MLP: 1, NS: 104, GBps: 0.6}, {Mode: "read", MLP: 16, NS: 8, GBps: 8}, {Mode: "mix70", MLP: 4, NS: 26, GBps: 2.5}},
+		NUMA:    &membench.NUMA{Nodes: 2, CPUNodes: []int{0, 1}, MemNodes: []int{0, 1}, BW: [][]float64{{30, 18}, {18, 30}}, Lat: [][]float64{{100, 160}, {160, 100}}, Placed: "mbind"},
+		Theory:  &membench.Theory{Channels: 2, MTs: 3200, Width: 64, Type: "DDR4", DIMMs: 2, GBps: 51.2, EffPct: 61.5},
+		Oversell: &membench.Oversell{Level: "signs", Score: 3, SlowPct: 1.4, Balloon: &membench.Balloon{Driver: "virtio_balloon", Features: []string{"stats", "free_page_reporting"}},
+			Touch:    &membench.Touch{Bytes: 5 << 30, Avail: 7 << 30, Limit: "MemAvailable", PctOfAvail: 71, Seconds: 4.2, Blocks: 5120, FirstGBps: 2.1, FirstP50: 400, FirstP99: 900, ReGBps: 19, ReP99: 80, ReSlow: 72, SlowBlocks: 72},
+			Share:    &membench.Share{Bytes: 128 << 20, PauseSec: 4.2, SameUS: 30, UniqUS: 28, Ratio: 1.07},
+			MemTotal: 7 << 30, Claimed: 8 << 30, ClaimedSrc: "SMBIOS", StealPct: 0.4,
+			Signals: []membench.Signal{{Weight: 2, Text: "1.4% of memory already written answered slowly on re-read (max 12.0 ms per MiB)"}, {Weight: 1, Text: "free page reporting on: RAM the guest frees goes back to the host"}, {Weight: 0, Text: "balloon driver virtio_balloon present"}}}}
 	r.Long = &long.Result{Seconds: 3600, CPUCV: 3, StealMax: 1.2, CPU: []long.CPUSample{{Rate: 100}, {Rate: 98}, {Rate: 101}},
 		Targets:   []long.TargetSummary{{ID: "fra-x", City: "Frankfurt", P50: 3, P95: 4, P99: 9, LossPct: 0.1, Spikes: 2}},
 		Intervals: []long.Interval{{From: 0, To: 600, CPUAvg: 100, CPUMin: 97, StealMax: 1, Targets: []long.IntervalTarget{{ID: "fra-x", P50: 3, P95: 4}}}},

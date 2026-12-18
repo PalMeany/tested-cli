@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +24,7 @@ type options struct {
 	dpi      string // auto, on, off
 	hideIP   bool
 	verbose  bool // full grade breakdown in the verdict
+	memPct   int  // --mem-max-pct: touch-test cap in % of available RAM (0 = profile default, -1 = skip)
 }
 
 var sections = []string{"cpu", "mem", "disk", "net", "ip"}
@@ -168,6 +170,19 @@ func parseArgs(args []string) (*options, error) {
 			o.hideIP = false
 		case "verbose", "v":
 			o.verbose = true
+		case "mem-max-pct":
+			v, err := need()
+			if err != nil {
+				return nil, err
+			}
+			n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), "%"))
+			if err != nil || n < 0 || n > 90 {
+				return nil, fmt.Errorf("--mem-max-pct: want 0..90 (got %q)", v)
+			}
+			o.memPct = n
+			if n == 0 {
+				o.memPct = -1
+			}
 		default:
 			return nil, fmt.Errorf("unknown flag --%s (see --help)", name)
 		}
@@ -240,6 +255,7 @@ flags:
   --theme MODE       auto (default, detects light/dark terminal), dark, light (also TESTED_THEME)
   --render FILE      re-render a saved --json report in the terminal (combine with --md / --plain)
   --dir PATH         directory for the disk test file (default: current dir, never tmpfs)
+  --mem-max-pct N    RAM oversell touch test: fill at most N% of available RAM (default 25 quick, 75 full; 0 = skip)
   --dpi / --no-dpi   force / skip the DPI & censorship probes (default: auto, Russian IPs only)
   --show-ip          show the full public IP (default: masked to /24 IPv4, /48 IPv6)
   --hide-ip          mask the public IP to /24 (IPv4) and /48 (IPv6) (default)

@@ -219,8 +219,10 @@ var (
 	memLat = [4]float64{150, 200, 300, 450} // A B C D, ns (≤)
 )
 
-// GradeMem grades single-thread read bandwidth, RAM latency and multi-thread scaling.
-// A needs: read ≥12 GB/s on one thread, latency ≤150 ns, all threads ≥1.3× one thread (4+ threads).
+// GradeMem grades single-thread read bandwidth, RAM latency, multi-thread scaling
+// and signs of RAM oversell. A needs: read ≥12 GB/s on one thread, latency ≤150 ns,
+// the best thread count ≥1.3× one thread (4+ threads), no oversell signs
+// (some signs cap the grade at B, strong signs at C).
 func GradeMem(m *membench.Result) Badge {
 	b := Badge{Area: "Mem"}
 	if m.Read == nil || m.Read.Single <= 0 {
@@ -249,15 +251,38 @@ func GradeMem(m *membench.Result) Badge {
 	}
 	if m.Threads >= 4 && m.Read.Scaling > 0 && m.Read.Scaling < 1.3 {
 		g = Worst(g, "B")
-		b.Reasons = append(b.Reasons, fmt.Sprintf("%d threads read only %.2f× one thread — bandwidth capped or shared → B", m.Threads, m.Read.Scaling))
+		b.Reasons = append(b.Reasons, fmt.Sprintf("best of %d threads reads only %.2f× one thread — bandwidth capped or shared → B", m.Threads, m.Read.Scaling))
+	}
+	if o := m.Oversell; o != nil {
+		first := ""
+		for _, s := range o.Signals {
+			if s.Weight > 0 {
+				first = ": " + s.Text
+				break
+			}
+		}
+		switch o.Level {
+		case "strong":
+			g = Worst(g, "C")
+			b.Reasons = append(b.Reasons, "strong signs of RAM oversell"+first+" → C")
+		case "signs":
+			g = Worst(g, "B")
+			b.Reasons = append(b.Reasons, "some signs of RAM oversell"+first+" → B")
+		}
 	}
 	b.Grade = g
 	b.Summary = fmt.Sprintf("%.1f GB/s 1T", m.Read.Single)
-	if m.Read.Multi > 0 {
+	switch {
+	case m.Read.Peak > 0 && m.Read.PeakThreads > 1:
+		b.Summary += fmt.Sprintf(" · %.1f GB/s %dT", m.Read.Peak, m.Read.PeakThreads)
+	case m.Read.Multi > 0:
 		b.Summary += fmt.Sprintf(" · %.1f GB/s %dT", m.Read.Multi, m.Threads)
 	}
 	if m.LatencyNS > 0 {
 		b.Summary += fmt.Sprintf(" · %.0f ns", m.LatencyNS)
+	}
+	if o := m.Oversell; o != nil && (o.Level == "signs" || o.Level == "strong") {
+		b.Summary += " · oversell: " + o.Label()
 	}
 	return b
 }

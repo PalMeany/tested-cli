@@ -147,6 +147,11 @@ func TestGradeMem(t *testing.T) {
 	if b.Grade != "C" || len(b.Reasons) != 3 {
 		t.Fatalf("slow RAM: %+v", b)
 	}
+	m = &membench.Result{Threads: 2, LatencyNS: 105, Read: &membench.BW{Kernel: "read", Single: 18, Multi: 31, Scaling: 1.7},
+		Oversell: &membench.Oversell{Level: "strong", Signals: []membench.Signal{{Weight: 4, Text: "balloon is inflated"}}}}
+	if b := GradeMem(m); b.Grade != "C" || !strings.Contains(b.Reasons[0], "balloon is inflated") || !strings.Contains(b.Summary, "oversell") {
+		t.Fatalf("oversold RAM: %+v", b)
+	}
 	if b := GradeMem(&membench.Result{Error: "boom"}); b.Grade != "?" {
 		t.Fatalf("error: %+v", b)
 	}

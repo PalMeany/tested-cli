@@ -1,39 +1,59 @@
-// Package membench measures RAM bandwidth (STREAM-style read / write / copy,
-// one thread and all threads) and random-access latency (pointer chasing).
+// Package membench measures RAM: STREAM-style read / write / copy bandwidth
+// over a thread ladder (1, 2, 4 … all threads, pinned to cores), random-access
+// latency (idle and under background load, with percentiles), random access
+// with several chains in flight (MLP), the NUMA node→node matrix, efficiency
+// against the theoretical bandwidth of the DIMMs, and heuristic signs of RAM
+// oversell on the host (balloon, page-touch stalls, steal, page sharing).
 //
-// Everything is plain Go: buffers are []uint64 far larger than any L3, the
-// read loop folds every word into a sink so the compiler cannot drop it, and
-// each figure is the best pass (as STREAM reports) with the pass-to-pass
-// variation kept for context.
+// Everything is plain Go without cgo: big buffers are anonymous mmaps outside
+// the Go heap (the GC never scans or moves them), each bandwidth worker is a
+// goroutine locked to an OS thread pinned to its own core and works on its own
+// slice that it faulted in itself (NUMA-local first touch), and throughput is
+// counted over a fixed time window so a single descheduled thread cannot drag
+// the whole figure down.
 package membench
 
 import (
 	"context"
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"runtime"
 	"runtime/debug"
-	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/PalMeany/tested-cli/internal/cpubench"
 )
 
 // Options controls the run.
 type Options struct {
-	Full      bool   // longer passes and a bigger buffer (full / long profiles)
-	FreeBytes uint64 // available RAM; the buffer never exceeds 25% of it
-	Threads   int    // 0 = runtime.NumCPU()
+	Full      bool   // longer windows, the whole thread ladder, loaded latency (full / long profiles)
+	Long      bool   // long profile: longer page-sharing pause
+	FreeBytes uint64 // available RAM; the bandwidth buffer never exceeds 25% of it
+	RAMTotal  uint64 // installed RAM as the OS sees it (MemTotal)
+	Threads   int    // 0 = all CPUs this process may run on
+	Virt      string // sysinfo virtualization kind ("KVM", "bare metal", "LXC" …)
+	MaxPct    int    // touch-test cap in % of available RAM: 0 = profile default (25 quick, 75 full), <0 = skip
 	Progress  func(string)
 }
 
-// BW is one bandwidth kernel measured on one thread and on all threads (GB/s, 1e9 bytes).
+// BW is one bandwidth kernel: one thread, all threads and the best point of the ladder (GB/s, 1e9 bytes).
 type BW struct {
-	Kernel  string  `json:"kernel"` // read, write, copy
-	Single  float64 `json:"single_gbps"`
-	Multi   float64 `json:"multi_gbps,omitempty"`
-	Scaling float64 `json:"scaling,omitempty"`   // multi ÷ single (×)
-	CV      float64 `json:"single_cv,omitempty"` // pass-to-pass variation of the single-thread run, %
+	Kernel      string  `json:"kernel"` // read, write, copy
+	Single      float64 `json:"single_gbps"`
+	Multi       float64 `json:"multi_gbps,omitempty"` // all threads
+	Scaling     float64 `json:"scaling,omitempty"`    // peak ÷ single (×)
+	CV          float64 `json:"single_cv,omitempty"`  // window-to-window variation of the single-thread run, %
+	Peak        float64 `json:"peak_gbps,omitempty"`
+	PeakThreads int     `json:"peak_threads,omitempty"`
+	SatThreads  int     `json:"saturation_threads,omitempty"` // fewest threads reaching 90% of the peak
+}
+
+// Step is one rung of the thread ladder.
+type Step struct {
+	Threads int     `json:"threads"`
+	Read    float64 `json:"read_gbps"`
+	Write   float64 `json:"write_gbps"`
+	Copy    float64 `json:"copy_gbps"`
 }
 
 // Lat is the average dependent-load latency for a working set.
@@ -43,17 +63,71 @@ type Lat struct {
 	NS    float64 `json:"ns"`
 }
 
+// Dist is a latency distribution: percentiles of short timed samples of dependent loads.
+type Dist struct {
+	P50   float64 `json:"p50_ns"`
+	P95   float64 `json:"p95_ns"`
+	P99   float64 `json:"p99_ns"`
+	Batch int     `json:"loads_per_sample"`
+}
+
+// Loaded is RAM latency while other threads stream reads at a share of the peak bandwidth.
+type Loaded struct {
+	LoadPct  int     `json:"load_pct"`
+	LoadGBps float64 `json:"load_gbps"`
+	Dist
+}
+
+// Random is single-thread random access to 64-byte lines with MLP chains in flight.
+type Random struct {
+	Mode string  `json:"mode"` // read, write (read-modify-write), mix70 (70% read), mix50
+	MLP  int     `json:"mlp"`
+	NS   float64 `json:"ns_per_access"`
+	GBps float64 `json:"gbps"` // 64 B per access
+}
+
+// NUMA is the node→node matrix (CPU node rows, memory node columns).
+type NUMA struct {
+	Nodes    int         `json:"nodes"`
+	CPUNodes []int       `json:"cpu_nodes,omitempty"`
+	MemNodes []int       `json:"mem_nodes,omitempty"`
+	BW       [][]float64 `json:"read_gbps,omitempty"`
+	Lat      [][]float64 `json:"latency_ns,omitempty"`
+	Placed   string      `json:"placement,omitempty"` // mbind, first-touch
+	Note     string      `json:"note,omitempty"`
+}
+
+// Theory is the theoretical DRAM bandwidth from SMBIOS (channels × MT/s × bus width).
+type Theory struct {
+	Channels int     `json:"channels"`
+	MTs      int     `json:"mts"`
+	Width    int     `json:"width_bits"`
+	Type     string  `json:"type,omitempty"`
+	DIMMs    int     `json:"dimms"`
+	GBps     float64 `json:"gbps"`
+	EffPct   float64 `json:"efficiency_pct,omitempty"` // peak read ÷ theoretical
+}
+
 // Result is the Memory section of the report.
 type Result struct {
-	BufferBytes int64    `json:"buffer_bytes"`
-	Threads     int      `json:"threads"`
-	Read        *BW      `json:"read,omitempty"`
-	Write       *BW      `json:"write,omitempty"`
-	Copy        *BW      `json:"copy,omitempty"`
-	LatencyNS   float64  `json:"latency_ns,omitempty"` // random access on the big buffer
-	Levels      []Lat    `json:"latency_levels,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
+	BufferBytes int64     `json:"buffer_bytes"`
+	Threads     int       `json:"threads"`
+	Pinned      bool      `json:"pinned"`
+	Read        *BW       `json:"read,omitempty"`
+	Write       *BW       `json:"write,omitempty"`
+	Copy        *BW       `json:"copy,omitempty"`
+	Ladder      []Step    `json:"ladder,omitempty"`
+	LatencyNS   float64   `json:"latency_ns,omitempty"` // mean random access on the big buffer
+	LatDist     *Dist     `json:"latency_dist,omitempty"`
+	Levels      []Lat     `json:"latency_levels,omitempty"`
+	Loaded      []Loaded  `json:"loaded_latency,omitempty"`
+	Random      []Random  `json:"random,omitempty"`
+	NUMA        *NUMA     `json:"numa,omitempty"`
+	Theory      *Theory   `json:"theory,omitempty"`
+	Oversell    *Oversell `json:"oversell,omitempty"`
+	StealPct    float64   `json:"steal_pct,omitempty"` // CPU steal over the whole memory test
+	Error       string    `json:"error,omitempty"`
+	Warnings    []string  `json:"warnings,omitempty"`
 }
 
 // sink keeps loop results observable so the compiler cannot eliminate them.
@@ -82,18 +156,46 @@ func BufferSize(full bool, free uint64) int64 {
 	return want &^ (1<<20 - 1)
 }
 
-// Run measures memory bandwidth and latency. It never panics; failures land in Error.
+// Ladder returns the thread counts to test: 1, 2, 4, 8 … and n (quick: 1 and n).
+func Ladder(n int, full bool) []int {
+	if n <= 1 {
+		return []int{1}
+	}
+	if !full {
+		return []int{1, n}
+	}
+	var out []int
+	for t := 1; t < n; t *= 2 {
+		out = append(out, t)
+	}
+	return append(out, n)
+}
+
+// Run measures memory. It never panics; failures land in Error.
 func Run(ctx context.Context, o Options) (res *Result) {
 	res = &Result{}
 	defer func() {
 		if p := recover(); p != nil {
 			res.Error = fmt.Sprint("memory test failed: ", p)
 		}
+		runtime.GC()
+		debug.FreeOSMemory()
 	}()
+	cpu0 := cpubench.ReadTimes()
+	defer func() {
+		if u := cpubench.Delta(cpu0, cpubench.ReadTimes()); u.OK {
+			res.StealPct = round(u.Steal, 1)
+		}
+	}()
+	allowed := allowedCPUs()
 	threads := o.Threads
+	if threads <= 0 || threads > len(allowed) {
+		threads = len(allowed)
+	}
 	if threads <= 0 {
 		threads = runtime.NumCPU()
 	}
+	order := cpuOrder(allowed)
 	res.Threads = threads
 	prog := o.Progress
 	if prog == nil {
@@ -104,252 +206,162 @@ func Run(ctx context.Context, o Options) (res *Result) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("low free RAM: %d MiB buffer may fit in a large L3 cache", size>>20))
 	}
 	res.BufferBytes = size
-	passDur := 300 * time.Millisecond
+
+	// 1. bandwidth over the thread ladder
+	win, nwin := 100*time.Millisecond, 3
+	if o.Full {
+		win, nwin = 150*time.Millisecond, 4
+	}
+	res.Pinned = canPin
+	for _, n := range Ladder(threads, o.Full) {
+		if ctx.Err() != nil {
+			return res
+		}
+		prog(fmt.Sprintf("bandwidth · %d thread%s", n, plural(n)))
+		st, pinned, err := ladderStep(ctx, size, n, order, win, nwin)
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		if !pinned {
+			res.Pinned = false
+		}
+		res.Ladder = append(res.Ladder, st.Step)
+		if n == 1 {
+			res.Read = &BW{Kernel: "read", CV: round(cv(st.rates[0]), 1)}
+			res.Write = &BW{Kernel: "write", CV: round(cv(st.rates[1]), 1)}
+			res.Copy = &BW{Kernel: "copy", CV: round(cv(st.rates[2]), 1)}
+		}
+	}
+	summarize(res)
+
+	// 2. latency: cache levels, then RAM with percentiles
 	latDur := 600 * time.Millisecond
 	if o.Full {
-		passDur, latDur = 1200*time.Millisecond, 2*time.Second
+		latDur = 2 * time.Second
 	}
-
-	prog(fmt.Sprintf("allocating %d MiB", size>>20))
-	buf := make([]uint64, size/8)
-	defer func() {
-		buf = nil
-		runtime.GC()
-		debug.FreeOSMemory()
-	}()
-	fill(buf, 1) // fault every page in before timing
-
-	half := len(buf) / 2
-	kernels := []struct {
-		name  string
-		bytes int64 // bytes moved per full pass (copy counts read + write, as STREAM)
-		run   func(lo, hi int)
-	}{
-		{"read", size, func(lo, hi int) { sink.Add(sum(buf[lo:hi])) }},
-		{"write", size, func(lo, hi int) { fill(buf[lo:hi], uint64(lo)) }},
-		{"copy", size, func(lo, hi int) {
-			// each worker copies its slice of the first half into the matching slice of the second
-			copy(buf[half+lo/2:half+hi/2], buf[lo/2:hi/2])
-		}},
+	chaseBytes := min(size/2, 256<<20)
+	if size < 2*minBuf {
+		chaseBytes = size
 	}
-	for _, k := range kernels {
-		if ctx.Err() != nil {
-			return res
-		}
-		bw := &BW{Kernel: k.name}
-		prog(fmt.Sprintf("%s bandwidth · 1 thread", k.name))
-		rates := passes(ctx, passDur, k.bytes, 1, len(buf), k.run)
-		bw.Single, bw.CV = best(rates), cv(rates)
-		if threads > 1 && ctx.Err() == nil {
-			prog(fmt.Sprintf("%s bandwidth · %d threads", k.name, threads))
-			bw.Multi = best(passes(ctx, passDur, k.bytes, threads, len(buf), k.run))
-			if bw.Single > 0 {
-				bw.Scaling = round(bw.Multi/bw.Single, 2)
+	cb, err := mapMem(chaseBytes)
+	if err != nil {
+		res.Error = "map latency buffer: " + err.Error()
+		return res
+	}
+	defer unmapMem(cb)
+	var starts []uint64
+	onCPU(order, 0, func() {
+		levels := []struct {
+			label string
+			bytes int64
+		}{{"L1", 16 << 10}, {"L2", 256 << 10}, {"L3", 4 << 20}, {"RAM", chaseBytes}}
+		for _, l := range levels {
+			if ctx.Err() != nil {
+				return
 			}
-			bw.Multi = round(bw.Multi, 2)
+			prog(fmt.Sprintf("random access latency · %s", sizeLabel(l.bytes)))
+			d := latDur / 4
+			if l.label == "RAM" {
+				d = latDur / 2
+			}
+			var ns float64
+			if l.label == "RAM" {
+				starts = buildCycle(cb)
+				ns = walk(ctx, cb, 0, d)
+			} else {
+				ns = chase(ctx, cb[:l.bytes/8], d)
+			}
+			res.Levels = append(res.Levels, Lat{Bytes: l.bytes, Label: l.label, NS: round(ns, 1)})
+			if l.label == "RAM" {
+				res.LatencyNS = round(ns, 1)
+				prog("latency percentiles")
+				res.LatDist = chaseDist(ctx, cb, 0, ns, latDur/2)
+			}
 		}
-		bw.Single, bw.CV = round(bw.Single, 2), round(bw.CV, 1)
-		switch k.name {
-		case "read":
-			res.Read = bw
-		case "write":
-			res.Write = bw
-		case "copy":
-			res.Copy = bw
+	})
+
+	// 3. random access with several chains in flight (chase buffer already holds one cycle)
+	if ctx.Err() == nil {
+		prog("random read/write · MLP 1/4/16")
+		rd := 60 * time.Millisecond
+		if o.Full {
+			rd = 200 * time.Millisecond
 		}
+		onCPU(order, 0, func() { res.Random = randomSuite(ctx, cb, starts, rd) })
 	}
 
-	// latency: small working sets (cache levels), then a large one in RAM
-	levels := []struct {
-		label string
-		bytes int64
-	}{{"L1", 16 << 10}, {"L2", 256 << 10}, {"L3", 4 << 20}, {"RAM", min(size, 256<<20)}}
-	for _, l := range levels {
-		if ctx.Err() != nil {
-			return res
+	// 4. latency under background bandwidth load (full / long)
+	if o.Full && ctx.Err() == nil {
+		if threads < 2 {
+			res.Warnings = append(res.Warnings, "loaded latency needs 2+ threads")
+		} else {
+			res.Loaded = loadedLatency(ctx, cb, starts, size-chaseBytes, threads, order, prog)
 		}
-		prog(fmt.Sprintf("random access latency · %s", sizeLabel(l.bytes)))
-		d := latDur / 4
-		if l.label == "RAM" {
-			d = latDur
+	}
+	unmapMem(cb)
+	cb = nil
+
+	// 5. NUMA
+	if ctx.Err() == nil {
+		res.NUMA = numaMatrix(ctx, allowed, o.Full, prog)
+	}
+
+	// 6. theoretical bandwidth
+	if t := theoretical(); t != nil {
+		if res.Read != nil && res.Read.Peak > 0 && t.GBps > 0 {
+			t.EffPct = round(res.Read.Peak/t.GBps*100, 1)
 		}
-		ns := chase(ctx, buf[:l.bytes/8], d)
-		res.Levels = append(res.Levels, Lat{Bytes: l.bytes, Label: l.label, NS: round(ns, 1)})
-		if l.label == "RAM" {
-			res.LatencyNS = round(ns, 1)
+		res.Theory = t
+	}
+
+	// 7. oversell heuristics (touch test is the heavy part)
+	if ctx.Err() == nil {
+		readRef := 0.0
+		if res.Read != nil {
+			readRef = res.Read.Single
 		}
+		res.Oversell = oversell(ctx, o, readRef, prog)
 	}
 	return res
 }
 
-// passes runs full passes over buf[0:n] split across `workers` goroutines until
-// d elapses (at least 3 passes) and returns GB/s for each pass.
-func passes(ctx context.Context, d time.Duration, bytes int64, workers, n int, run func(lo, hi int)) []float64 {
-	var rates []float64
-	start := time.Now()
-	for len(rates) < 3 || time.Since(start) < d {
-		if ctx.Err() != nil || len(rates) >= 200 {
-			break
+// summarize fills Read/Write/Copy single, multi, peak and saturation from the ladder.
+func summarize(res *Result) {
+	if len(res.Ladder) == 0 || res.Read == nil {
+		return
+	}
+	get := []func(Step) float64{
+		func(s Step) float64 { return s.Read },
+		func(s Step) float64 { return s.Write },
+		func(s Step) float64 { return s.Copy },
+	}
+	for i, bw := range []*BW{res.Read, res.Write, res.Copy} {
+		first, last := res.Ladder[0], res.Ladder[len(res.Ladder)-1]
+		bw.Single = get[i](first)
+		if last.Threads > 1 {
+			bw.Multi = get[i](last)
 		}
-		t := time.Now()
-		if workers == 1 {
-			run(0, n)
-		} else {
-			parallel(workers, n, run)
+		for _, s := range res.Ladder {
+			if v := get[i](s); v > bw.Peak {
+				bw.Peak, bw.PeakThreads = v, s.Threads
+			}
 		}
-		el := time.Since(t).Seconds()
-		if el > 0 {
-			rates = append(rates, float64(bytes)/el/1e9)
+		for _, s := range res.Ladder {
+			if get[i](s) >= 0.9*bw.Peak {
+				bw.SatThreads = s.Threads
+				break
+			}
+		}
+		if bw.Single > 0 && last.Threads > 1 {
+			bw.Scaling = round(bw.Peak/bw.Single, 2)
 		}
 	}
-	return rates
 }
 
-// parallel splits [0,n) into line-aligned chunks and runs them at once, each on a locked OS thread.
-func parallel(workers, n int, run func(lo, hi int)) {
-	chunk := (n / workers) &^ (2*line - 1)
-	var ready, wg sync.WaitGroup
-	gate := make(chan struct{})
-	ready.Add(workers)
-	wg.Add(workers)
-	for i := 0; i < workers; i++ {
-		lo, hi := i*chunk, (i+1)*chunk
-		if i == workers-1 {
-			hi = n &^ (2*line - 1)
-		}
-		go func() {
-			defer wg.Done()
-			runtime.LockOSThread()
-			defer runtime.UnlockOSThread()
-			ready.Done()
-			<-gate
-			run(lo, hi)
-		}()
+func plural(n int) string {
+	if n == 1 {
+		return ""
 	}
-	ready.Wait()
-	close(gate)
-	wg.Wait()
+	return "s"
 }
-
-// sum reads every word with four independent accumulators.
-func sum(b []uint64) uint64 {
-	var s0, s1, s2, s3 uint64
-	i := 0
-	for ; i+8 <= len(b); i += 8 {
-		c := b[i : i+8 : i+8]
-		s0 += c[0] + c[4]
-		s1 += c[1] + c[5]
-		s2 += c[2] + c[6]
-		s3 += c[3] + c[7]
-	}
-	for ; i < len(b); i++ {
-		s0 += b[i]
-	}
-	return s0 + s1 + s2 + s3
-}
-
-// fill writes every word (ordinary stores, like STREAM's scale/fill without non-temporal hints).
-func fill(b []uint64, v uint64) {
-	i := 0
-	for ; i+8 <= len(b); i += 8 {
-		c := b[i : i+8 : i+8]
-		c[0], c[1], c[2], c[3] = v, v, v, v
-		c[4], c[5], c[6], c[7] = v, v, v, v
-	}
-	for ; i < len(b); i++ {
-		b[i] = v
-	}
-}
-
-// chase builds a random cyclic permutation of the cache lines in b (Sattolo) and
-// follows it for about d; every load depends on the previous one. Returns ns per load.
-func chase(ctx context.Context, b []uint64, d time.Duration) float64 {
-	lines := len(b) / line
-	if lines < 2 {
-		return 0
-	}
-	perm := make([]uint32, lines)
-	for i := range perm {
-		perm[i] = uint32(i)
-	}
-	r := rand.New(rand.NewPCG(uint64(lines), 0x7e57ed))
-	for i := lines - 1; i > 0; i-- { // Sattolo: one single cycle through every line
-		j := r.IntN(i)
-		perm[i], perm[j] = perm[j], perm[i]
-	}
-	for i := 0; i < lines; i++ {
-		b[int(perm[i])*line] = uint64(perm[(i+1)%lines]) * line
-	}
-	perm = nil
-	const step = 1 << 16
-	p := uint64(0)
-	for i := 0; i < step; i++ { // warm up TLB/caches for small sets
-		p = b[p]
-	}
-	var steps int
-	start := time.Now()
-	for time.Since(start) < d && ctx.Err() == nil {
-		for i := 0; i < step; i += 4 {
-			p = b[p]
-			p = b[p]
-			p = b[p]
-			p = b[p]
-		}
-		steps += step
-	}
-	el := time.Since(start)
-	sink.Add(p)
-	if steps == 0 {
-		return 0
-	}
-	return float64(el.Nanoseconds()) / float64(steps)
-}
-
-func best(xs []float64) float64 {
-	m := 0.0
-	for _, x := range xs {
-		m = math.Max(m, x)
-	}
-	return m
-}
-
-// cv is the coefficient of variation in % (passes after the first, which warms up).
-func cv(xs []float64) float64 {
-	if len(xs) > 3 {
-		xs = xs[1:]
-	}
-	if len(xs) < 2 {
-		return 0
-	}
-	var s float64
-	for _, x := range xs {
-		s += x
-	}
-	m := s / float64(len(xs))
-	var v float64
-	for _, x := range xs {
-		v += (x - m) * (x - m)
-	}
-	if m == 0 {
-		return 0
-	}
-	return math.Sqrt(v/float64(len(xs)-1)) / m * 100
-}
-
-func round(v float64, d int) float64 {
-	p := math.Pow(10, float64(d))
-	return math.Round(v*p) / p
-}
-
-func sizeLabel(b int64) string {
-	switch {
-	case b >= 1<<30 && b%(1<<30) == 0:
-		return fmt.Sprintf("%d GiB", b>>30)
-	case b >= 1<<20:
-		return fmt.Sprintf("%d MiB", b>>20)
-	}
-	return fmt.Sprintf("%d KiB", b>>10)
-}
-
-// SizeLabel formats a working-set size (16 KiB, 4 MiB, 1 GiB).
-func SizeLabel(b int64) string { return sizeLabel(b) }

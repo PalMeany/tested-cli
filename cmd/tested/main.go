@@ -188,7 +188,8 @@ func run(o *options) int {
 			if free == 0 {
 				free = r.System.RAMBytes / 2
 			}
-			r.Mem = membench.Run(ctx, membench.Options{Full: full, FreeBytes: free, Progress: func(s string) { live.Phase("mem", s) }})
+			r.Mem = membench.Run(ctx, membench.Options{Full: full, Long: o.profile == "long", FreeBytes: free, RAMTotal: r.System.RAMBytes,
+				Virt: r.System.Virt, MaxPct: o.memPct, Progress: func(s string) { live.Phase("mem", s) }})
 		})
 		r.Grade()
 		show("mem")
