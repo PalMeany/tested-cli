@@ -338,6 +338,9 @@ reread:
 	}
 	t.GuestReclaim = vm1["pgscan_direct"] > vm0["pgscan_direct"]
 
+	if p := os.Getenv("TESTED_OVERSELL_DUMP"); p != "" {
+		dumpBlocks(p, first, re)
+	}
 	fm, fp50, fp99, fmax := slowMask(first, 0, 2000, 5000)
 	t.FirstP50, t.FirstP99, t.FirstMax = round(fp50, 1), round(fp99, 1), round(fmax, 1)
 	t.FirstSlow = count(fm)
@@ -355,6 +358,8 @@ reread:
 	rm, rp50, rp99, rmax := slowMask(re, ref, 1000, 5000)
 	t.ReP50, t.ReP99, t.ReMax = round(rp50, 1), round(rp99, 1), round(rmax, 1)
 	t.ReSlow = count(rm)
+	hm := heavyMask(re, rm)
+	t.ReHeavy = count(hm)
 	var rt float64
 	for _, x := range re {
 		rt += x
@@ -366,6 +371,22 @@ reread:
 		if fm[i] || (i < len(rm) && rm[i]) {
 			t.SlowBlocks++
 		}
+		if fm[i] || (i < len(hm) && hm[i]) {
+			t.HeavyBlocks++
+		}
 	}
 	return t, sh
+}
+
+// dumpBlocks writes the per-MiB µs of both passes (debug: TESTED_OVERSELL_DUMP=file).
+func dumpBlocks(p string, first, re []float64) {
+	var b strings.Builder
+	for i, x := range first {
+		r := -1.0
+		if i < len(re) {
+			r = re[i]
+		}
+		fmt.Fprintf(&b, "%d %.1f %.1f\n", i, x, r)
+	}
+	_ = os.WriteFile(p, []byte(b.String()), 0o644)
 }

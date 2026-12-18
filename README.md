@@ -55,9 +55,10 @@ are a baseline; on macOS these checks are `n/a`.
 |---|---|---|
 | balloon inflated (`/proc/vmstat` `balloon_inflate − balloon_deflate`) | the host has already taken RAM back from this guest | 4 if ≥5% of RAM, else 2 |
 | balloon driver present (virtio / Hyper-V / VMware / Xen) | the host *can* take RAM back — common and harmless alone | info |
-| free page reporting (virtio-balloon feature) | RAM the guest frees goes back to the host: an overcommit-friendly setup | 1 |
+| free page reporting (virtio-balloon feature) | RAM the guest frees goes back to the host; a stock QEMU/Proxmox option, not oversell by itself | info |
 | `MemTotal` ≥10% below the installed RAM (SMBIOS DIMMs or memory blocks, minus crashkernel) | RAM hidden from the guest, e.g. an inflated balloon that already lowered `MemTotal` | 1, 2 with a balloon |
-| **touch test, re-read**: blocks of already-written RAM that take ≥10× the median and ≥2 ms per MiB | the host had swapped or reclaimed that memory and had to bring it back | 4 if ≥5% of blocks, 2 if ≥1% |
+| **touch test, re-read**: blocks of already-written RAM over 5 ms per MiB (and ≥10× the expected time) | the host had swapped or reclaimed that memory and had to bring it back | 4 if ≥5% of blocks, 2 if ≥1% |
+| re-read blocks at 1–5 ms per MiB | short pauses (vCPU preemption, THP, interrupts) — host swap only if they cover ≥25% of the memory | info; 2 if ≥25% (4 with ≥1% over 5 ms) |
 | re-read bandwidth under half of the normal read bandwidth | the same, spread evenly | 2 |
 | **touch test, first touch** stalls (same rule) | the host had to find RAM for new pages (host reclaim, swap) | 2 if ≥5%, 1 if ≥1% |
 | identical pages rewrite ≥2.5× slower than unique pages | the host merged them (KSM/TPS) and every write is a copy-on-write fault | 2 if ≥5×, else 1 |

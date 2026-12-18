@@ -192,10 +192,11 @@ func TestScoreOversell(t *testing.T) {
 		MemTotal: 8128316 << 10, Claimed: 8 << 30, ClaimedSrc: "SMBIOS",
 		Touch: &Touch{Blocks: 1000, ReGBps: 20}}
 	scoreOversell(ov, "KVM", 30)
-	if ov.Level != "none" || ov.Score != 1 {
+	if ov.Level != "none" || ov.Score != 0 {
 		t.Fatalf("clean KVM: %s %d %+v", ov.Level, ov.Score, ov.Signals)
 	}
 	ov.Touch.ReSlow, ov.Touch.SlowBlocks, ov.Touch.ReP99 = 80, 80, 30000
+	ov.Touch.ReHeavy, ov.Touch.HeavyBlocks = 60, 60
 	scoreOversell(ov, "KVM", 30)
 	if ov.Level != "strong" || ov.SlowPct != 8 {
 		t.Fatalf("host swap: %s %v", ov.Level, ov.SlowPct)
@@ -238,4 +239,77 @@ func TestRunFullSmall(t *testing.T) {
 		t.Fatalf("bad loaded %+v %s", r.Loaded, r.Error)
 	}
 	t.Logf("loaded %+v", r.Loaded)
+}
+
+// screenTouch is the false positive from a real VPS (no oversell on the node):
+// 3.8% of 2.5 GiB re-read at 1–2.3 ms per MiB, re-read 7.9 GB/s against an
+// 11.3 GB/s read, first touch 1.0 GB/s (p50 857 µs, p99 2.2 ms), page sharing
+// 1.02×, idle balloon with free page reporting, no steal.
+func screenOversell(re []float64) *Oversell {
+	ref := mib / (11.3 * 1e9) * 1e6
+	rm, p50, p99, mx := slowMask(re, ref, 1000, 5000)
+	hm := heavyMask(re, rm)
+	tc := &Touch{Bytes: int64(len(re)) * mib, Blocks: len(re), ReBlocks: len(re), ReGBps: 7.9,
+		FirstGBps: 1.0, FirstP50: 857, FirstP99: 2200, FirstMax: 4100, FirstSlow: 0,
+		ReP50: p50, ReP99: p99, ReMax: mx, ReSlow: count(rm), ReHeavy: count(hm)}
+	tc.SlowBlocks, tc.HeavyBlocks = tc.ReSlow, tc.ReHeavy
+	return &Oversell{Balloon: &Balloon{Driver: "virtio_balloon", Features: []string{"stats", "free_page_reporting"}},
+		Touch: tc, Share: &Share{Bytes: 128 * mib, PauseSec: 3, SameUS: 6, UniqUS: 6, Ratio: 1.02}}
+}
+
+// synthRe builds per-MiB re-read times: base µs everywhere, then n blocks spread
+// evenly at the given µs (cycling through slow).
+func synthRe(blocks int, base float64, n int, slow ...float64) []float64 {
+	xs := make([]float64, blocks)
+	for i := range xs {
+		xs[i] = base + float64(i%7)
+	}
+	for k := 0; k < n; k++ {
+		xs[k*blocks/n] = slow[k%len(slow)]
+	}
+	return xs
+}
+
+func TestScoreOversellScreen(t *testing.T) {
+	// numbers straight from the report: score must be 0, level none
+	ov := screenOversell(nil)
+	ov.Touch = &Touch{Bytes: 2560 * mib, Blocks: 2560, ReBlocks: 2560, ReGBps: 7.9, FirstGBps: 1.0, FirstP50: 857, FirstP99: 2200,
+		ReP99: 1100, ReMax: 2300, ReSlow: 97, SlowBlocks: 97}
+	scoreOversell(ov, "KVM", 11.3)
+	if ov.Level != "none" || ov.Score != 0 || ov.SlowPct != 0 {
+		t.Fatalf("screen numbers: %s %d %.2f %+v", ov.Level, ov.Score, ov.SlowPct, ov.Signals)
+	}
+	// the same through the masks: 97 short pauses of 1.0–2.3 ms
+	ov = screenOversell(synthRe(2560, 120, 97, 1050, 1400, 1800, 2300))
+	scoreOversell(ov, "KVM", 11.3)
+	if ov.Level != "none" || ov.Score != 0 || ov.Touch.ReSlow != 97 || ov.Touch.ReHeavy != 0 {
+		t.Fatalf("screen masks: %s %d %+v %+v", ov.Level, ov.Score, ov.Signals, ov.Touch)
+	}
+	// CPU-busy host on the rig: 0.6% of MiB at 5–12 ms (vCPU preemption) stays a pause
+	ov = screenOversell(synthRe(2496, 55, 15, 6000, 10200, 12100))
+	scoreOversell(ov, "KVM", 15)
+	if ov.Score != 0 {
+		t.Fatalf("busy host: %d %+v", ov.Score, ov.Signals)
+	}
+	// host swap on NVMe (rig, MemoryMax 3020M): 78% over 1 ms, 16% over 5 ms, 0.35 GB/s
+	ov = screenOversell(synthRe(2496, 55, 1947, 1100, 1300, 1500, 2500, 6000, 21000))
+	ov.Touch.ReGBps = 0.35
+	scoreOversell(ov, "KVM", 18.6)
+	if ov.Level != "strong" || ov.SlowPct < 70 {
+		t.Fatalf("host swap: %s %.1f %+v", ov.Level, ov.SlowPct, ov.Signals)
+	}
+	// fast swap: a third of MiB at 1.5–3 ms, none over 5 ms, re-read under half the read
+	ov = screenOversell(synthRe(2496, 55, 830, 1500, 2200, 3000))
+	ov.Touch.ReGBps = 1.2
+	scoreOversell(ov, "KVM", 15)
+	if ov.Level != "strong" {
+		t.Fatalf("fast swap: %s %+v", ov.Level, ov.Signals)
+	}
+	// few heavy blocks (1.5% over 5 ms) on their own: some signs
+	ov = screenOversell(synthRe(2496, 55, 38, 8000, 15000))
+	ov.Touch.ReGBps = 15
+	scoreOversell(ov, "KVM", 15)
+	if ov.Level != "signs" {
+		t.Fatalf("heavy 1.5%%: %s %+v", ov.Level, ov.Signals)
+	}
 }

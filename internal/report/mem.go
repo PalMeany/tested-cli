@@ -275,8 +275,12 @@ func oversellHint(o *membench.Oversell) string {
 	if t := o.Touch; t != nil {
 		p = append(p, fmt.Sprintf("%.1f%% of %s slow", o.SlowPct, membench.SizeLabel(t.Bytes)))
 	}
-	if o.Balloon != nil {
-		p = append(p, "balloon")
+	if b := o.Balloon; b != nil {
+		if b.InflatedBytes > 0 {
+			p = append(p, "balloon +"+membench.SizeLabel(b.InflatedBytes))
+		} else {
+			p = append(p, "balloon idle")
+		}
 	}
 	return strings.Join(p, " · ")
 }

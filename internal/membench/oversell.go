@@ -56,8 +56,11 @@ type Touch struct {
 	ReP50      float64 `json:"reread_p50_us"`
 	ReP99      float64 `json:"reread_p99_us"`
 	ReMax      float64 `json:"reread_max_us"`
-	ReSlow     int     `json:"reread_slow_blocks"`
-	SlowBlocks int     `json:"slow_blocks"` // slow in either pass
+	ReSlow     int     `json:"reread_slow_blocks"`  // over max(10× expected, 1 ms): includes short pauses
+	ReHeavy    int     `json:"reread_heavy_blocks"` // also over reHeavyUS: what host swap looks like
+	SlowBlocks int     `json:"slow_blocks"`         // slow in either pass
+	// HeavyBlocks: first-touch stall or heavy re-read block (re-read pauses under reHeavyUS left out)
+	HeavyBlocks int `json:"heavy_blocks"`
 
 	GuestSwapMB  float64 `json:"guest_swap_out_mb,omitempty"`
 	GuestReclaim bool    `json:"guest_direct_reclaim,omitempty"`
@@ -198,6 +201,23 @@ func slowMask(xs []float64, ref, lo, hi float64) ([]bool, float64, float64, floa
 	return m, p50, p99, mx
 }
 
+// reHeavyUS is the per-MiB re-read time that counts as host swap rather than a
+// pause. Measured on the homelab rig (bg/tested-fp/REPORT.md): an honest guest
+// re-reads every MiB in <0.1 ms; vCPU preemption on a CPU-busy host and THP /
+// interrupt hiccups give isolated 1–12 ms blocks on ≤1% of MiB (a real VPS
+// showed 3.8% of MiB at 1–2.3 ms with no oversell); host swap on NVMe puts
+// 16–68% of MiB over 5 ms (p50 1–6 ms, p99 21–32 ms).
+const reHeavyUS = 5000
+
+// heavyMask keeps the slow re-read blocks that are also over reHeavyUS.
+func heavyMask(xs []float64, slow []bool) []bool {
+	m := make([]bool, len(xs))
+	for i, x := range xs {
+		m[i] = slow[i] && x > reHeavyUS
+	}
+	return m
+}
+
 func count(m []bool) int {
 	n := 0
 	for _, b := range m {
@@ -238,7 +258,7 @@ func scoreOversell(ov *Oversell, virt string, readRef float64) {
 		}
 		for _, f := range b.Features {
 			if f == "free_page_reporting" {
-				add(1, "free page reporting on: RAM the guest frees goes back to the host")
+				add(0, "free page reporting on: RAM the guest frees goes back to the host (stock QEMU/Proxmox feature, not oversell by itself)")
 			}
 		}
 	}
@@ -259,22 +279,36 @@ func scoreOversell(ov *Oversell, virt string, readRef float64) {
 			reN = t.Blocks
 		}
 		rePct := float64(t.ReSlow) / float64(reN) * 100
+		heavyPct := float64(t.ReHeavy) / float64(reN) * 100
 		firstPct := float64(t.FirstSlow) / float64(t.Blocks) * 100
+		// Re-read blocks over 1 ms alone are not swap: scheduler, THP and
+		// interrupts make isolated 1–3 ms pauses on honest hosts. Host swap
+		// shows as blocks over reHeavyUS, or as slowness spread over a quarter
+		// of the memory (fast swap device: most swapped MiB at 1–5 ms).
+		reSwap := heavyPct >= 1 || rePct >= 25
 		// share of the touched memory that answered slowly; first-touch stalls
 		// explained by the guest's own reclaim do not count
-		ov.SlowPct = round(max(float64(t.SlowBlocks)/float64(t.Blocks)*100, rePct), 2)
+		slowN := t.HeavyBlocks
+		if reSwap {
+			slowN = t.SlowBlocks
+		}
+		cnt := heavyPct
+		if reSwap {
+			cnt = rePct
+		}
+		ov.SlowPct = round(max(float64(slowN)/float64(t.Blocks)*100, cnt), 2)
 		if t.GuestReclaim {
-			ov.SlowPct = round(rePct, 2)
+			ov.SlowPct = round(cnt, 2)
 		}
 		switch {
 		case guestSwap:
 			add(0, "the guest itself swapped out %.0f MiB during the test: slow blocks may be our own swap", t.GuestSwapMB)
-		case rePct >= 5:
-			add(4, "%.1f%% of memory already written answered slowly on re-read (p99 %.1f ms per MiB) — host swap or reclaim", rePct, t.ReP99/1e3)
-		case rePct >= 1:
-			add(2, "%.1f%% of memory already written answered slowly on re-read (max %.1f ms per MiB)", rePct, t.ReMax/1e3)
+		case heavyPct >= 5 || (rePct >= 25 && heavyPct >= 1):
+			add(4, "%.1f%% of memory already written answered slowly on re-read (%.1f%% over %.0f ms, p99 %.1f ms per MiB) — host swap or reclaim", rePct, heavyPct, reHeavyUS/1e3, t.ReP99/1e3)
+		case reSwap:
+			add(2, "%.1f%% of memory already written answered slowly on re-read (%.1f%% over %.0f ms, max %.1f ms per MiB)", rePct, heavyPct, reHeavyUS/1e3, t.ReMax/1e3)
 		case t.ReSlow > 0:
-			add(0, "%d slow block(s) on re-read (max %.1f ms per MiB)", t.ReSlow, t.ReMax/1e3)
+			add(0, "%d short pause(s) on re-read (%.1f%% of MiB, max %.1f ms per MiB): host scheduling or THP, too short for host swap", t.ReSlow, rePct, t.ReMax/1e3)
 		}
 		if !guestSwap && readRef > 0 && t.ReGBps > 0 && t.ReGBps < 0.5*readRef {
 			add(2, "re-reading written memory ran at %.1f GB/s, under half the %.1f GB/s read bandwidth", t.ReGBps, readRef)
