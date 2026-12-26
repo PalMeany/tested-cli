@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -297,8 +298,80 @@ func seqMB(d *disk.Result) float64 {
 	return 0
 }
 
+// farRTT is the median RTT (ms) from which a target counts as long-haul: loss there
+// usually comes from transit or the far end, not from the server being tested.
+const farRTT = 100.0
+
+// lossView splits lossy targets into those that count towards the grade and
+// long-haul ones that are only reported.
+type lossView struct {
+	N, Total  int     // targets that count, reachable targets
+	Worst     float64 // worst loss among those that count
+	WorstName string
+	FarN      int // long-haul, reported only
+	Far       float64
+	FarName   string
+}
+
+func (v *lossView) farNote() string {
+	return fmt.Sprintf("packet loss %.1f%% to %s: long-haul route, not graded", v.Far, v.FarName)
+}
+
+// splitLoss: long-haul loss is excused only while it is isolated. When half of all
+// targets or more are lossy, the server's own uplink is the suspect and all of it counts.
+func splitLoss(ts []lossTarget, min float64) lossView {
+	v := lossView{Total: len(ts)}
+	lossy := 0
+	for _, t := range ts {
+		if t.loss >= min {
+			lossy++
+		}
+	}
+	isolated := lossy*2 < len(ts)
+	for _, t := range ts {
+		switch {
+		case t.loss < min:
+		case isolated && t.p50 >= farRTT:
+			v.FarN++
+			if t.loss > v.Far {
+				v.Far, v.FarName = t.loss, t.city
+			}
+		default:
+			v.N++
+			if t.loss > v.Worst {
+				v.Worst, v.WorstName = t.loss, t.city
+			}
+		}
+	}
+	return v
+}
+
+type lossTarget struct {
+	city      string
+	p50, loss float64
+}
+
+func netLoss(n *netbench.Result) lossView {
+	var ts []lossTarget
+	for _, p := range n.Pings {
+		if p.Recv > 0 {
+			ts = append(ts, lossTarget{p.City, p.P50, p.LossPct})
+		}
+	}
+	return splitLoss(ts, 2)
+}
+
+func longLoss(l *long.Result) lossView {
+	var ts []lossTarget
+	for _, t := range l.Targets {
+		ts = append(ts, lossTarget{t.City, t.P50, t.LossPct})
+	}
+	return splitLoss(ts, 1)
+}
+
 // GradeNet grades best throughput, bufferbloat and loss.
-// A needs: best download ≥ 900 Mbps, bufferbloat grade A, < 2% loss to every reachable mirror.
+// A needs: best download ≥ 900 Mbps, bufferbloat grade A, < 2% loss to every reachable
+// mirror (isolated long-haul loss is reported but not graded, see splitLoss).
 func GradeNet(n *netbench.Result) Badge {
 	b := Badge{Area: "Net"}
 	g := iopsGrade(n.BestDL, 900, 400, 100, 30)
@@ -319,18 +392,13 @@ func GradeNet(n *netbench.Result) Badge {
 			b.Reasons = append(b.Reasons, fmt.Sprintf("bufferbloat +%.0f ms under load (grade %s) → %s", n.BloatMs, n.BloatGrade, bg))
 		}
 	}
-	lossy, worst, worstName := 0, 0.0, ""
-	for _, p := range n.Pings {
-		if p.Recv > 0 && p.LossPct >= 2 {
-			lossy++
-			if p.LossPct > worst {
-				worst, worstName = p.LossPct, p.City
-			}
-		}
-	}
-	if lossy > 0 {
+	v := netLoss(n)
+	if v.N > 0 {
 		g = Worst(g, down(g))
-		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss ≥2%% to %d mirror(s), worst %.1f%% (%s) → −1 grade", lossy, worst, worstName))
+		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss ≥2%% to %d mirror(s), worst %.1f%% (%s) → −1 grade", v.N, v.Worst, v.WorstName))
+	}
+	if v.FarN > 0 {
+		b.Reasons = append(b.Reasons, v.farNote())
 	}
 	b.Grade = g
 	b.Summary = fmt.Sprintf("%s↓ %s↑ · bloat +%.0f ms", mbps(n.BestDL), mbps(n.BestUL), n.BloatMs)
@@ -431,7 +499,8 @@ func (r *Report) Grade() {
 }
 
 // GradeLong grades the monitoring phase.
-// A needs: steal max < 2%, CPU ops cv < 5%, packet loss < 1% to every target.
+// A needs: steal max < 2%, CPU ops cv < 5%, packet loss < 1% to every target
+// (isolated long-haul loss is reported but not graded, see splitLoss).
 func GradeLong(l *long.Result) Badge {
 	b := Badge{Area: "Long"}
 	g := "A"
@@ -451,12 +520,11 @@ func GradeLong(l *long.Result) Badge {
 		g = Worst(g, "B")
 		b.Reasons = append(b.Reasons, fmt.Sprintf("cpu cv %.1f%% (<5%% for A) → B", l.CPUCV))
 	}
-	loss, lossName := 0.0, ""
-	spikes := 0
+	v := longLoss(l)
+	loss, lossName := v.Worst, v.WorstName
+	spikes, maxLoss := 0, 0.0
 	for _, t := range l.Targets {
-		if t.LossPct > loss {
-			loss, lossName = t.LossPct, t.City
-		}
+		maxLoss = math.Max(maxLoss, t.LossPct)
 		spikes += t.Spikes
 	}
 	switch {
@@ -467,8 +535,11 @@ func GradeLong(l *long.Result) Badge {
 		g = Worst(g, "C")
 		b.Reasons = append(b.Reasons, fmt.Sprintf("packet loss %.2f%% to %s (<1%% for A) → C", loss, lossName))
 	}
+	if v.FarN > 0 {
+		b.Reasons = append(b.Reasons, v.farNote())
+	}
 	b.Grade = g
-	b.Summary = fmt.Sprintf("cpu cv %.1f%% · steal max %.1f%% · loss %.2f%% · %d spikes", l.CPUCV, l.StealMax, loss, spikes)
+	b.Summary = fmt.Sprintf("cpu cv %.1f%% · steal max %.1f%% · loss %.2f%% · %d spikes", l.CPUCV, l.StealMax, maxLoss, spikes)
 	return b
 }
 

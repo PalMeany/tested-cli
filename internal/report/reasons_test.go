@@ -156,3 +156,32 @@ func TestGradeMem(t *testing.T) {
 		t.Fatalf("error: %+v", b)
 	}
 }
+
+// Loss to one far target is the route's problem; loss everywhere is the server's.
+func TestLongHaulLoss(t *testing.T) {
+	mk := func(fra, msk, nyc, sin float64) *long.Result {
+		return &long.Result{StealMax: 1, CPUCV: 4, Targets: []long.TargetSummary{
+			{City: "Falkenstein", P50: 5.6, LossPct: fra}, {City: "Moscow", P50: 40, LossPct: msk},
+			{City: "New York", P50: 81, LossPct: nyc}, {City: "Singapore", P50: 148, LossPct: sin}}}
+	}
+	if b := GradeLong(mk(0, 0, 0, 25.13)); b.Grade != "A" || !hasReason(b, "25.1% to Singapore") {
+		t.Fatalf("isolated far loss: %+v", b)
+	}
+	if b := GradeLong(mk(6, 0, 0, 0)); b.Grade != "D" {
+		t.Fatalf("near loss: %+v", b)
+	}
+	if b := GradeLong(mk(0, 0, 3, 25)); b.Grade != "D" {
+		t.Fatalf("half of the targets lossy: %+v", b)
+	}
+	n := &netbench.Result{BestDL: 7080, BloatGrade: "A+", Pings: []netbench.Ping{
+		{City: "Falkenstein", Recv: 10, P50: 5}, {City: "Moscow", Recv: 10, P50: 40},
+		{City: "Warsaw", Recv: 10, P50: 21}, {City: "Singapore", Recv: 8, P50: 237, LossPct: 33.3}}}
+	if b := GradeNet(n); b.Grade != "A" || !hasReason(b, "not graded") {
+		t.Fatalf("net far loss: %+v", b)
+	}
+	n.Pings[1].LossPct = 10
+	n.Pings = append(n.Pings, netbench.Ping{City: "Paris", Recv: 10, P50: 10})
+	if b := GradeNet(n); b.Grade != "B" || !hasReason(b, "worst 10.0% (Moscow)") {
+		t.Fatalf("net near loss: %+v", b)
+	}
+}

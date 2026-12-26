@@ -99,9 +99,9 @@ var AreaRules = map[string]string{
 	"CPU":  "A: steal avg <1% (peak <5%), multi-core scaling ≥85%, sustained drop <6%",
 	"Mem":  "A: read ≥12 GB/s on 1 thread, RAM latency ≤150 ns, best thread count ≥1.3× one thread, no RAM oversell signs (B ≥7 GB/s ≤200 ns or some signs, C ≥4 GB/s ≤300 ns or strong signs)",
 	"Disk": "A: 4K rand read ≥50k IOPS, 4K rand write ≥30k IOPS, seq write ≥100 MB/s, no cache cliff",
-	"Net":  "A: download ≥900 Mbps, bufferbloat A, loss <2% to every mirror",
+	"Net":  "A: download ≥900 Mbps, bufferbloat A, loss <2% to every mirror (isolated loss on routes ≥100 ms is not graded)",
 	"IP":   "A: score ≥90/100 (B ≥75, C ≥60, D ≥40)",
-	"Long": "A: steal max <2%, CPU cv <5%, loss <1%",
+	"Long": "A: steal max <2%, CPU cv <5%, loss <1% (isolated loss on routes ≥100 ms is not graded)",
 }
 
 // OverallRule is the overall grade rule in one line.
@@ -231,17 +231,11 @@ func (r *Report) Highlights(n int) (pros, cons []string) {
 		case "C", "D", "F":
 			con(7, "Bufferbloat: +%.0f ms latency under load", x.BloatMs)
 		}
-		lossy, total := 0, 0
-		for _, pg := range x.Pings {
-			if pg.Recv > 0 {
-				total++
-				if pg.LossPct >= 2 {
-					lossy++
-				}
-			}
-		}
-		if lossy > 0 {
-			con(6, "Packet loss to %d of %d mirrors", lossy, total)
+		v := netLoss(x)
+		if v.N > 0 {
+			con(6, "Packet loss to %d of %d mirrors", v.N, v.Total)
+		} else if v.FarN > 0 {
+			con(1, "Packet loss only on long-haul routes: %.1f%% to %s (not graded)", v.Far, v.FarName)
 		}
 	}
 	if ip := r.IP; ip != nil {
@@ -304,13 +298,15 @@ func (r *Report) Highlights(n int) (pros, cons []string) {
 		}
 	}
 	if l := r.Long; l != nil {
-		loss := 0.0
-		for _, t := range l.Targets {
-			loss = math.Max(loss, t.LossPct)
-		}
+		v := longLoss(l)
+		loss := v.Worst
 		switch {
 		case l.StealMax < 2 && l.CPUCV < 5 && loss < 1:
-			pro(8, "Stable for %s: CPU cv %.1f%%, loss %.2f%%", dur(l.Seconds), l.CPUCV, loss)
+			if v.FarN > 0 {
+				pro(8, "Stable for %s: CPU cv %.1f%%, no loss on nearby routes", dur(l.Seconds), l.CPUCV)
+			} else {
+				pro(8, "Stable for %s: CPU cv %.1f%%, loss <1%%", dur(l.Seconds), l.CPUCV)
+			}
 		case loss >= 1:
 			con(8, "Packet loss up to %.1f%% during the long run", loss)
 		}
