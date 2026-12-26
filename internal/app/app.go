@@ -7,6 +7,7 @@ var Version = "dev"
 const (
 	Name          = "tested"
 	Repo          = "https://github.com/PalMeany/tested-cli"
+	Site          = "https://tested.netkitty.dev"
 	SchemaVersion = 1
 	UserAgent     = "tested-cli (+https://github.com/PalMeany/tested-cli)"
 )

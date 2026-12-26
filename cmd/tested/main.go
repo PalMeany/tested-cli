@@ -136,7 +136,7 @@ func run(o *options) int {
 		if extra != "" {
 			header += " · " + extra
 		}
-		live.Print(human, header+ui.Dim("  · "+app.Repo)+"\n")
+		live.Print(human, header+ui.Dim("  · "+strings.TrimPrefix(app.Site, "https://"))+"\n")
 	}
 
 	var quick *ipcheck.Geo
@@ -260,11 +260,14 @@ func writeReports(o *options, r *report.Report, h out) int {
 	if ui.Fancy {
 		if len(links) == 0 {
 			links = append(links, "save it: --json result.json · --md result.md · "+strings.TrimPrefix(app.Repo, "https://"))
+		} else {
+			links = append(links, strings.TrimPrefix(app.Repo, "https://"))
 		}
 		vb.WriteString(r.Final(h.width, links, o.verbose))
 	} else {
 		r.WriteVerdict(&vb, o.verbose)
 		r.WritePlainSummary(&vb, o.verbose)
+		fmt.Fprintln(&vb, ui.Dim(app.Repo))
 	}
 	io.WriteString(h.w, vb.String())
 
@@ -322,7 +325,7 @@ func renderAll(r *report.Report, width int, verbose bool) string {
 		b.WriteString(r.PrettyVerbose(width, verbose, "cpu", "mem", "disk", "net", "ip", "dpi", "long"))
 		return b.String()
 	}
-	fmt.Fprintf(&b, "%s %s · profile %s%s\n", ui.Bold("tested"), r.Version, r.Profile, ui.Dim("  · "+app.Repo))
+	fmt.Fprintf(&b, "%s %s · profile %s%s\n", ui.Bold("tested"), r.Version, r.Profile, ui.Dim("  · "+strings.TrimPrefix(app.Site, "https://")))
 	for _, t := range r.Tables() {
 		t.Text(&b)
 	}

@@ -23,7 +23,7 @@ func Header(version, profile, extra string, w int) string {
 	if extra != "" {
 		meta += " " + ui.Dim("· "+extra)
 	}
-	repo := ui.Dim(strings.TrimPrefix(app.Repo, "https://"))
+	repo := ui.Dim(strings.TrimPrefix(app.Site, "https://"))
 	line := left + "  " + meta
 	if gap := w - ui.VisibleLen(line) - ui.VisibleLen(repo) - 2; gap >= 2 {
 		line += strings.Repeat(" ", gap) + repo
