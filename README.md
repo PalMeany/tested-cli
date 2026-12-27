@@ -211,4 +211,4 @@ get `index.html`. See `deploy/nginx.conf`.
 
 ## License
 
-MIT
+MIT with the [Commons Clause](https://commonsclause.com/): free to use, change and share, but not to sell. See [LICENSE](LICENSE).
